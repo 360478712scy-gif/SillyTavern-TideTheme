@@ -1,0 +1,9 @@
+{
+  "display_name": "潮痕主题",
+  "loading_order": 1,
+  "js": "index.js",
+  "author": "360478712scy-gif",
+  "version": "1.0.0",
+  "homePage": "https://github.com/360478712scy-gif/SillyTavern-TideTheme",
+  "auto_update": true
+}

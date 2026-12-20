@@ -1,0 +1,20 @@
+{
+    "name": "潮痕·纸",
+    "blur_strength": 0,
+    "main_text_color": "rgba(39, 35, 28, 1)",
+    "italics_text_color": "rgba(78, 73, 61, 1)",
+    "underline_text_color": "rgba(23, 98, 93, 1)",
+    "quote_text_color": "rgba(111, 71, 18, 1)",
+    "blur_tint_color": "rgba(246, 241, 230, 1)",
+    "chat_tint_color": "rgba(235, 229, 214, 0.42)",
+    "user_mes_blur_tint_color": "rgba(255, 250, 240, .55)",
+    "bot_mes_blur_tint_color": "rgba(0, 0, 0, 0)",
+    "shadow_color": "rgba(0, 0, 0, 0)",
+    "shadow_width": 0,
+    "border_color": "rgba(39, 35, 28, .27)",
+    "fast_ui_mode": true,
+    "noShadows": true,
+    "avatar_style": 2,
+    "chat_display": 0,
+    "custom_css": "/* 潮痕·纸 —— 样式由「潮痕主题」扩展提供（tide-theme:paper）\n   想加自己的样式，写在这段注释下面即可。 */\n"
+}
