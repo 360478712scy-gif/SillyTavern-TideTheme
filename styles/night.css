@@ -561,6 +561,19 @@ body:not(.charListGrid) #rm_print_characters_block .character_select .avatar img
 .recentChat .chatName{font-family:var(--tide-serif);font-weight:600;letter-spacing:.04em}
 .recentChat .chatDate{font-family:var(--tide-num-s);font-size:14px;color:var(--tide-ink3)}
 .recentChat .chatMessage,.recentChat small{color:var(--tide-ink3)}
+/* 电脑上聊天栏偏窄时（笔记本常见的 1000～1280 宽窗口），大标题和一排按钮挤不下，原来标题会断成“最近的聊/天”。
+   现在：标题永远不断行；标题行不够宽时，「文档 / GitHub / Discord」只留图标（「临时聊天」的图标认不出，保留文字）；
+   还挤不下，整排按钮换到标题下面。收起最近聊天时没有标题，按钮照旧带文字。按标题行的实际宽度判断，聊天栏宽度设成多少都适用。手机和 1000 宽以下不动（酒馆自己已经只留图标）。 */
+@media (min-width:1001px){
+  .welcomePanel .welcomeHeader{container:tide-wh/inline-size;flex-wrap:wrap;justify-content:flex-start;column-gap:16px;row-gap:12px}
+  .welcomePanel.recentHidden .welcomeHeader{justify-content:flex-end}
+  .welcomePanel .recentChatsTitle{flex:1 0 auto;white-space:nowrap}
+  .welcomePanel .welcomeShortcuts{flex:0 1 auto}
+  @container tide-wh (max-width:580px){
+    .welcomePanel:not(.recentHidden) .welcomeShortcuts a.menu_button>span{display:none}
+    .welcomePanel:not(.recentHidden) .welcomeShortcuts a.menu_button{padding-inline:9px}
+  }
+}
 
 /* ══ 其它零件 ══ */
 .fa-solid.fa-circle-info.opacity50p,.note-link-span,.notes-link{color:var(--tide-ink3)}

@@ -11,7 +11,7 @@
 // 样式表插在酒馆的 #custom-style 前面：位置和以前“样式写在主题里”时一样，用户在自定义 CSS 里写的东西仍然能盖过主题。
 import { tideTooltips } from './tooltip.js';
 
-const VERSION = "1.0.0";
+const VERSION = "1.0.1";
 const THEME_REV = 1;          // 主题文件改过就加一（build.mjs 里维护）
 const NS = 'tide_theme';
 const BASE = new URL('.', import.meta.url);
