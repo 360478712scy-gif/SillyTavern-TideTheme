@@ -1,0 +1,20 @@
+{
+    "name": "浮城·夜",
+    "blur_strength": 0,
+    "main_text_color": "rgba(240, 237, 228, 1)",
+    "italics_text_color": "rgba(200, 208, 205, 1)",
+    "underline_text_color": "rgba(127, 211, 221, 1)",
+    "quote_text_color": "rgba(243, 207, 148, 1)",
+    "blur_tint_color": "rgba(24, 27, 32, 1)",
+    "chat_tint_color": "rgba(0, 0, 0, 0)",
+    "user_mes_blur_tint_color": "rgba(240, 176, 83, .07)",
+    "bot_mes_blur_tint_color": "rgba(0, 0, 0, 0)",
+    "shadow_color": "rgba(0, 0, 0, 0)",
+    "shadow_width": 0,
+    "border_color": "rgba(255, 255, 255, .17)",
+    "fast_ui_mode": true,
+    "noShadows": true,
+    "avatar_style": 0,
+    "chat_display": 0,
+    "custom_css": "/* 浮城·夜 —— 样式由「浮城主题」扩展提供（fort-theme:night）\n   想加自己的样式，写在这段注释下面即可。 */\n"
+}

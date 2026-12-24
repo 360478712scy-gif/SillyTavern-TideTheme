@@ -1,0 +1,20 @@
+{
+    "name": "浮城·昼",
+    "blur_strength": 0,
+    "main_text_color": "rgba(21, 35, 45, 1)",
+    "italics_text_color": "rgba(61, 80, 93, 1)",
+    "underline_text_color": "rgba(4, 120, 159, 1)",
+    "quote_text_color": "rgba(154, 70, 0, 1)",
+    "blur_tint_color": "rgba(251, 253, 254, 1)",
+    "chat_tint_color": "rgba(0, 0, 0, 0)",
+    "user_mes_blur_tint_color": "rgba(255, 168, 48, .13)",
+    "bot_mes_blur_tint_color": "rgba(0, 0, 0, 0)",
+    "shadow_color": "rgba(0, 0, 0, 0)",
+    "shadow_width": 0,
+    "border_color": "rgba(44, 96, 136, .26)",
+    "fast_ui_mode": true,
+    "noShadows": true,
+    "avatar_style": 0,
+    "chat_display": 0,
+    "custom_css": "/* 浮城·昼 —— 样式由「浮城主题」扩展提供（fort-theme:paper）\n   想加自己的样式，写在这段注释下面即可。 */\n"
+}

@@ -1,6 +1,6 @@
 Fonts in this folder
 
-tide-song-600.woff  "Astra Tide Song"  a subset of Noto Serif SC (one weight, GB2312 plus the card's own characters)
+tide-song-600.woff2 "Astra Tide Song"  a subset of Noto Serif SC (one weight, GB2312 plus the card's own characters)
   (c) 2017-2024 Adobe (http://www.adobe.com/).
 tide-num-400.woff   "Astra Tide Num"   a subset of Bodoni Moda (digits, Latin and a few signs)
   Copyright 2020 The Bodoni Moda Project Authors (https://github.com/indestructible-type/Bodoni)
