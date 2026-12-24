@@ -120,6 +120,7 @@ SillyTavern 启动时会自动检查新版本，每 6 小时最多检查一次�
 | `version` | 主题版本 |
 | `supported` | 当前 SillyTavern 版本是否支持浮城主题 |
 | `active` | 当前启用的主题：`'night'`、`'paper'` 或 `null` |
+| `settled` | 安装或升级后的首次切换是否已完成 |
 | `use('night' \| 'paper' \| 'auto')` | 启用指定主题，返回 Promise。启用前会自动保存原有界面 |
 | `off()` | 恢复至启用前的主题，返回 Promise |
 

@@ -2,6 +2,7 @@
 // 只放任何一张卡都有的信息。窗口窄的时候自动收走，不挤聊天。
 import { calm, edges, lean } from './motion.js';
 import { mountTower } from './tower.js';
+import { prose } from './prose.js';
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const nice = n => n >= 1e6 ? (n / 1e6).toFixed(n % 1e6 ? 1 : 0) + 'M' : n >= 1e4 ? (n / 1e3).toFixed(n >= 1e5 ? 0 : 1) + 'k' : Math.round(n).toLocaleString('en-US');
 
@@ -17,7 +18,7 @@ export function mountHud(bin, opts, ui) {
   const line = m => { const t = m.querySelector('.mes_text'), key = (t?.textContent.length || 0) + m.getAttribute('swipeid'); const old = seen.get(m); if (old?.key === key) return old.text; let s = ''; for (const p of t?.querySelectorAll('p,li,h1,h2,h3,blockquote') || []) { if (p.closest('pre,details:not([open]),table,style')) continue; s = p.textContent.trim(); if (s.length > 1) break; } if (!s) s = (t?.textContent || '').trim(); s = s.replace(/\s+/g, ' ').slice(0, 60); seen.set(m, { key, text: s }); return s; };
   const flag = m => { const x = ctx().chat?.[+m.getAttribute('mesid')]?.extra, n = x?.branches?.length; return x?.bookmark_link ? '<u title="已建检查点"></u>' : n ? `<u class="way" title="有 ${n} 条分支"></u>` : ''; };
   // 没载入页面的老楼层，就从存档原文里取一句：去掉思维链、标签和记号
-  const raw = new WeakMap(), plain = m => { if (raw.has(m)) return raw.get(m); const t = String(m.mes || '').slice(0, 6000).replace(/<(think|thinking|cot|style|script)[\s\S]*?(<\/\1>|$)/gi, ' ').replace(/```[\s\S]*?(```|$)|<[^>]*>|[*_#>`]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60); raw.set(m, t); return t; };
+  const raw = new WeakMap(), plain = m => { if (raw.has(m)) return raw.get(m); const t = prose(m.mes).slice(0, 60); raw.set(m, t); return t; };
   let lock = -1, aim = 0, rest = -1, whose = null, had = 0; const free = () => { lock = rest = -1; clearTimeout(aim); }; bin.add(() => clearTimeout(aim));
   const row = id => items.querySelector(`[data-i="${id}"]`), mid = b => b.offsetTop + b.offsetHeight / 2;
   // 塔和列表是同一份东西的两种看法：在塔上移动，列表跟着翻到那一层；细线把滑出来的那片和列表里的那一行连起来

@@ -2,6 +2,7 @@
 // 列表、置顶、改名、删除都还是酒馆自己的，这里只是换了一张脸：点下去，按的是原来那枚按钮。
 import { calm, clamp, edges, hoverable, lean, sleep, wake } from './motion.js';
 import { form, fx, holo, sound, tapNow } from '../shared/fx.js';
+import { prose } from './prose.js';
 
 const ROW = 58;
 export function mountHome(bin, opts, ui) {
@@ -15,7 +16,7 @@ export function mountHome(bin, opts, ui) {
   let items = [], cur = -1, h = null, on = false, soon = 0, key = '';
 
   const when = e => { const d = e.querySelector('.chatDate'), m = SillyTavern.libs?.moment; if (!d) return ''; if (m) { const loc = (localStorage.getItem('language') || navigator.language || 'zh-cn').toLowerCase(), q = m(d.title, ['LL LT', 'LLL', 'LLLL'], loc); if (q.isValid()) return q.locale(loc.startsWith('zh') ? 'zh-cn' : loc).fromNow().replace(/\s+/g, ' '); } return d.textContent.trim(); };
-  const read = e => ({ el: e, id: `${e.dataset.avatar || ''}|${e.dataset.group || ''}|${e.dataset.file || ''}`, name: e.querySelector('.characterName')?.textContent.trim() || '未命名', file: e.dataset.file || '', time: when(e), floors: Math.max(0, (parseInt(e.querySelector('.counterBlock small')?.textContent) || 1) - 1), size: e.querySelector('.fileSize')?.textContent.trim() || '', said: (e.querySelector('.chatMessage')?.textContent || '').replace('[The message is empty]', '').replace(/\s+/g, ' ').trim(), pin: !!e.querySelector('.recentChatPinned'), group: !!e.dataset.group, src: e.dataset.avatar && !e.dataset.group ? '/characters/' + encodeURIComponent(e.dataset.avatar) : e.querySelector('.avatar img')?.getAttribute('src') || '' });
+  const read = e => ({ el: e, id: `${e.dataset.avatar || ''}|${e.dataset.group || ''}|${e.dataset.file || ''}`, name: e.querySelector('.characterName')?.textContent.trim() || '未命名', file: e.dataset.file || '', time: when(e), floors: Math.max(0, (parseInt(e.querySelector('.counterBlock small')?.textContent) || 1) - 1), size: e.querySelector('.fileSize')?.textContent.trim() || '', said: prose((e.querySelector('.chatMessage')?.textContent || '').replace('[The message is empty]', '')), pin: !!e.querySelector('.recentChatPinned'), group: !!e.dataset.group, src: e.dataset.avatar && !e.dataset.group ? '/characters/' + encodeURIComponent(e.dataset.avatar) : e.querySelector('.avatar img')?.getAttribute('src') || '' });
   function build() {
     const panel = chat.querySelector(':scope>.welcomePanel'); if (!panel) return leave(); items = [...panel.querySelectorAll('.recentChat')].map(read);
     rows.querySelectorAll('button').forEach(b => b.remove()); saves.querySelector('small').textContent = items.length ? items.length + ' 个存档' : '';
@@ -30,11 +31,11 @@ export function mountHome(bin, opts, ui) {
     ui.world?.look(s.src); if (!same || quiet) h?.set(s.src); if (!same) { h?.pop(.8); if (!quiet) sound.play('move'); if (!calm()) for (const e of [title, sub, dl, talk]) e.animate([{ opacity: 0, transform: 'translateX(-12px)' }, { opacity: 1, transform: 'none' }], { duration: 260, easing: 'cubic-bezier(.22,1,.36,1)' }); }
   }
   // ── 这份存档里都说了什么 ── 停下来一会儿才去读：画出每一层的长短，接上最后一来一回。太大的存档不读，只写最后一句
-  const heard = new Map(); let ask = 0, bars = [], grow = 1; const plain = t => String(t || '').slice(0, 9000).replace(/<(think|thinking|cot|style|script)[\s\S]*?(<\/\1>|$)/gi, ' ').replace(/```[\s\S]*?(```|$)|<[^>]*>|[*_#>`]/g, ' ').replace(/\s+/g, ' ').trim();
-  function say(s, d) { mine.hidden = !d?.mine; if (d?.mine) { mine.children[0].textContent = d.me; mine.children[1].textContent = d.mine; } last.children[0].textContent = s.name; last.children[1].textContent = d?.said || s.said || '（无文字内容）'; }
+  const heard = new Map(); let ask = 0, bars = [], grow = 1;
+  function say(s, d) { mine.hidden = !d?.mine; if (d?.mine) { mine.children[0].textContent = d.me; mine.children[1].textContent = d.mine; } last.children[0].textContent = s.name; last.children[1].textContent = d?.said || s.said.slice(0, 320) || '（无文字内容）'; }
   function peek(s) {
     clearTimeout(ask); const k = s.id + s.size, had = heard.get(k); if (had) { say(s, had); return ripple(had.len); } ripple([]); const big = /MB|GB/i.test(s.size) && parseFloat(s.size) > 4; if (big || !s.file) return;
-    ask = setTimeout(async () => { try { const c = SillyTavern.getContext(), g = s.el.dataset.group, r = await fetch(g ? '/api/chats/group/get' : '/api/chats/get', { method: 'POST', headers: c.getRequestHeaders(), body: JSON.stringify(g ? { id: s.file } : { ch_name: s.name, file_name: s.file, avatar_url: s.el.dataset.avatar }) }); if (!r.ok) return; const l = (await r.json()).filter(m => m && 'mes' in m); if (!Array.isArray(l) || !l.length) return; const back = [...l].reverse(), ai = back.find(m => !m.is_user && !m.is_system), me = back.find(m => m.is_user), d = { len: l.map(m => [String(m.mes || '').length, m.is_user ? 1 : 0]), said: plain(ai?.mes).slice(0, 320), mine: ai && me && l.indexOf(me) < l.indexOf(ai) ? plain(me.mes).slice(0, 80) : '', me: me?.name || '' }; heard.set(k, d); if (heard.size > 40) heard.delete(heard.keys().next().value); if (on && key === s.id) { say(s, d); ripple(d.len); if (!calm()) talk.animate([{ opacity: .2 }, { opacity: 1 }], { duration: 260 }); } } catch { /* 读不到就只写最后一句 */ } }, 260);
+    ask = setTimeout(async () => { try { const c = SillyTavern.getContext(), g = s.el.dataset.group, r = await fetch(g ? '/api/chats/group/get' : '/api/chats/get', { method: 'POST', headers: c.getRequestHeaders(), body: JSON.stringify(g ? { id: s.file } : { ch_name: s.name, file_name: s.file, avatar_url: s.el.dataset.avatar }) }); if (!r.ok) return; const l = (await r.json()).filter(m => m && 'mes' in m); if (!Array.isArray(l) || !l.length) return; const back = [...l].reverse(), ai = back.find(m => !m.is_user && !m.is_system), me = back.find(m => m.is_user), d = { len: l.map(m => [String(m.mes || '').length, m.is_user ? 1 : 0]), said: prose(ai?.mes).slice(0, 320), mine: ai && me && l.indexOf(me) < l.indexOf(ai) ? prose(me.mes).slice(0, 80) : '', me: me?.name || '' }; heard.set(k, d); if (heard.size > 40) heard.delete(heard.keys().next().value); if (on && key === s.id) { say(s, d); ripple(d.len); if (!calm()) talk.animate([{ opacity: .2 }, { opacity: 1 }], { duration: 260 }); } } catch { /* 读不到就只写最后一句 */ } }, 260);
   }
   // 一层一根，像一段声纹：你说的是琥珀色，对方说的是象牙色；从中间往两头长出来
   function ripple(l) { bars = l; grow = calm() ? 1 : 0; wake(hum); }

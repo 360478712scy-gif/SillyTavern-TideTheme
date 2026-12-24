@@ -14,7 +14,7 @@ import { fortTooltips } from './tooltip.js';
 import { start as startUi, stop as stopUi, ui } from './ui/engine.js';
 import { sound } from './shared/fx.js';
 
-const VERSION = "4.0.0";
+const VERSION = "4.0.1";
 const THEME_REV = 5;          // 主题文件改过就加一（build.mjs 里维护）
 const NS = 'fort_theme';
 const BASE = new URL('.', import.meta.url);
@@ -480,6 +480,7 @@ window.fortTheme = Object.freeze({
   names: { ...THEMES },
   supported: able,                                                // 酒馆太老时是 false，use() 会直接报错
   get active() { return active; },                                // 'night' | 'paper' | null
+  get settled() { return !asked && !moving; },                    // 刚装好时会先挂上样子、再正式换主题；这里是 true 才算全办妥
   use: (v = 'auto') => useTheme(v),                               // 换上；'auto' 按现在界面的深浅挑一套。原来的界面会自动另存
   off: () => leaveTheme(),                                        // 换回启用之前的那一套
 });
