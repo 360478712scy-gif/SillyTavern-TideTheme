@@ -731,13 +731,16 @@ const heminiStage = (() => {
   // 把一张画布交给画面线程
   function give(m, c) { const p = port(); if (page) return p({ ...m, canvas: c }); const o = c.transferControlToOffscreen(); p({ ...m, canvas: o }, [o]); }
   // 铺满整屏、盖在最上层、不挡操作的画布
-  function sheet(t) { const c = D.createElement('canvas'); c.width = c.height = 1; c.setAttribute('aria-hidden', 'true'); c.setAttribute('popover', 'manual'); c.style.cssText = 'position:fixed;inset:0;z-index:2147483646;width:100vw;height:100vh;max-width:none;max-height:none;margin:0;padding:0;border:0;background:none;overflow:hidden;pointer-events:none'; heminiLayer().append(c); give({ t }, c); return { c, age }; }
+  const sheets = new Set(), byes = new WeakMap();
+  function sheet(t) { const c = D.createElement('canvas'); sheets.add(c); c.dataset.hmSheet = ''; c.width = c.height = 1; c.setAttribute('aria-hidden', 'true'); c.setAttribute('popover', 'manual'); c.style.cssText = 'position:fixed;inset:0;z-index:2147483646;width:100vw;height:100vh;max-width:none;max-height:none;margin:0;padding:0;border:0;background:none;overflow:hidden;pointer-events:none'; heminiLayer().append(c); give({ t }, c); return { c, age }; }
   // 老内核没有弹层，藏不住画布，所以连 display 一起关
-  const show = c => { c.style.display = ''; try { if (c.matches(':popover-open')) c.hidePopover(); c.showPopover(); } catch { } }, hide = c => { try { if (c.matches(':popover-open')) c.hidePopover(); } catch { } c.style.display = 'none'; };
-  return { give, sheet, show, hide, stall, tell: (m, x) => port()(m, x), listen(f) { ears.add(f); return () => ears.delete(f); }, id: () => ++seq, get age() { return age; }, get inPage() { return page; },
+  // 到点自己淡掉，由浏览器计时：面板脚本半路被重新加载、后台线程停住、主线程卡死，画面都不会留在屏幕上
+  const unbye = c => { byes.get(c)?.cancel(); byes.delete(c); }, expire = (c, ms) => { unbye(c); try { byes.set(c, c.animate([{ opacity: 1 }, { opacity: 1, offset: Math.max(0, 1 - 260 / ms) }, { opacity: 0 }], { duration: ms, fill: 'forwards' })); } catch { } };
+  const show = c => { unbye(c); c.style.display = ''; try { if (c.matches(':popover-open')) c.hidePopover(); c.showPopover(); } catch { } }, hide = c => { try { if (c.matches(':popover-open')) c.hidePopover(); } catch { } c.style.display = 'none'; unbye(c); };
+  return { give, sheet, show, hide, expire, stall, tell: (m, x) => port()(m, x), listen(f) { ears.add(f); return () => ears.delete(f); }, id: () => ++seq, get age() { return age; }, get inPage() { return page; },
     // 等第一笔画上去；画面线程偶尔慢了也不干等
     lit: n => new Promise(r => { waits.set(n, r); setTimeout(() => { waits.delete(n); r(); }, 60); }),
-    end() { clearTimeout(mark); mark = null; try { worker?.terminate(); } catch { } worker = send = null; age++; waits.clear(); } };
+    end() { clearTimeout(mark); mark = null; try { worker?.terminate(); } catch { } worker = send = null; age++; waits.clear(); for (const c of sheets) c.remove(); sheets.clear(); } };
 })();
 // ── 光效 ── 开窗时从窗口底下升起来的光屑，关窗时整块窗碎成光片散掉。怎么画在 panel-stage.js，这里只管画什么、画在哪。
 // 不挡任何操作；没有东西可画时立刻停笔。系统里关了动画的人一概不画。
@@ -751,7 +754,7 @@ const heminiFx = (() => {
   // 画完了后台会说一声，这时把画布藏起来。万一它一直不说（线程停了、软件切到后台），到点就由这里收走，碎片绝不能留在屏幕上
   let top = null, last = 0, due = 0; const drop = () => { clearTimeout(due); due = 0; D.removeEventListener('visibilitychange', away); top?.c.remove(); top = null; }, away = () => { if (D.hidden) drop(); };
   heminiStage.listen(m => { if (m.t === 'again') drop(); if (m.t !== 'shards-end' || m.n !== last || !top) return; clearTimeout(due); due = 0; D.removeEventListener('visibilitychange', away); heminiStage.hide(top.c); });
-  const draw = m => { if (!top || top.age !== heminiStage.age || !top.c.isConnected) { top?.c.remove(); top = heminiStage.sheet('shards'); } heminiStage.show(top.c); const n = last = heminiStage.id(); clearTimeout(due); due = setTimeout(() => { drop(); heminiStage.stall('碎片停住了'); }, 2400); D.addEventListener('visibilitychange', away); heminiStage.tell({ ...m, n, w: W.innerWidth, h: W.innerHeight, k: k() }); return heminiStage.lit(n); };
+  const draw = m => { if (!top || top.age !== heminiStage.age || !top.c.isConnected) { top?.c.remove(); top = heminiStage.sheet('shards'); } heminiStage.show(top.c); heminiStage.expire(top.c, 2200); const n = last = heminiStage.id(); clearTimeout(due); due = setTimeout(() => { drop(); heminiStage.stall('碎片停住了'); }, 2400); D.addEventListener('visibilitychange', away); heminiStage.tell({ ...m, n, w: W.innerWidth, h: W.innerHeight, k: k() }); return heminiStage.lit(n); };
   // 碎裂：从 from 那一角裂开，散成光。画上第一笔就回话，这时再把窗收走，中间不会空一下
   function shatter(rects, host, from, as) { if (calm() || !rects.length) return Promise.resolve(); const { hoop, light } = as || tone(host); return draw({ t: 'shatter', rects: rects.map(r => ({ left: r.left, top: r.top, width: r.width, height: r.height, round: !!r.round })), from: { x: from.x, y: from.y }, hoop: String(hoop), light: !!light }); }
   function burst(r, host) { if (calm()) return; draw({ t: 'burst', r: { left: r.left, top: r.top, right: r.right, bottom: r.bottom }, hoop: tone(host).hoop }); }
@@ -778,19 +781,20 @@ const heminiForm = (() => {
   let warmed = false, top = null, live = null, broken = false, standing = false, stood = 0, lifted = 0; heminiStage.listen(m => { if (m.t === 'formed' && live?.n === m.n) live.end(); if (m.t === 'noform') { broken = true; console.warn('[浮城主题] 开窗动画', m.msg); } if (m.t === 'again') broken = false; });
   const canvas = () => { if (!top || top.age !== heminiStage.age || !top.c.isConnected) { top?.c.remove(); top = heminiStage.sheet('formcanvas'); } return top.c; };
   // 一直等不到“拼好了”，就自己收走，不能让晶片盖在窗上
-  const guard = n => { W.setTimeout(() => { if (live?.n !== n) return; live.end(true); heminiStage.stall('开窗动画停住了'); }, 5000); };
+  // at：约好的开始时刻。正常不到两秒就拼完，三秒多还没好就先淡掉；慢手机会画得久一点，所以再等一阵才算停住了
+  const guard = (n, c, at = 0) => { const ms = 3400 + Math.max(0, Math.min(6000, at ? at - W.performance.timeOrigin - W.performance.now() : 0)); heminiStage.expire(c, ms); W.setTimeout(() => { if (live?.n !== n) return; live.end(true); heminiStage.stall('开窗动画停住了'); }, ms + 1600); };
   // 按下时铺好的画布压在刚打开的窗底下，重新升到最上面；开机时铺的本来就在最上面
   // panes：每扇窗的四个角；thread：圆钮那一列的位置；space：要不要让整个屏幕跟着荡一圈
   // 画布铺在最上层，不受窗口边界限制，晶片才能从窗外飞进来
   function play({ panes, from, thread, light, hoop = [240, 176, 83], space = true, cell = 66, pace = 1, at = 0, done }) {
     const joins = space && live?.spark ? live.n : 0; if (joins) live = null; else live?.end(true); if (broken || !panes.length) { done?.(); return null; } const c = canvas(), n = heminiStage.id(); if (standing !== 'top' && !(W.performance.now() - lifted < 1500)) heminiStage.show(c); standing = false; lifted = 0; heminiStage.tell({ t: 'form', n, joins, panes, from: { x: from.x, y: from.y }, thread: thread || null, light: !!light, hoop, space, cell, pace, at, w: W.innerWidth, h: W.innerHeight, dpr: W.devicePixelRatio || 1 });
-    live = { n, end(cut) { if (live?.n !== n) return; live = null; if (cut) heminiStage.tell({ t: 'unform' }); heminiStage.hide(c); done?.(); } }; guard(n); return () => live?.n === n && live.end(true);
+    live = { n, end(cut) { if (live?.n !== n) return; live = null; if (cut) heminiStage.tell({ t: 'unform' }); heminiStage.hide(c); done?.(); } }; guard(n, c, at); return () => live?.n === n && live.end(true);
   }
   // 点下去的那一刻，先让光从点的地方走出去。窗还在搭，主线程会停一两百毫秒（慢电脑上能到一秒）；光在后台线程里画，照走不误。窗搭好以后 play 接着这圈光往下拼
   function spark({ from, light, hoop = [240, 176, 83] }) {
     // 画布要先铺好、至少露过一帧，光才能马上看见；没铺好就算了，等窗搭好再一起走
     if (broken || live || !standing || W.performance.now() - stood < 14 || heminiFx.calm()) return false; const n = heminiStage.id(), c = canvas(); standing = false; heminiStage.tell({ t: 'form', n, spark: true, panes: [], from: { x: from.x, y: from.y }, thread: null, light: !!light, hoop, space: true, cell: 66, pace: 1, at: 0, w: W.innerWidth, h: W.innerHeight, dpr: W.devicePixelRatio || 1 });
-    live = { n, spark: true, end(cut) { if (live?.n !== n) return; live = null; if (cut) heminiStage.tell({ t: 'unform' }); heminiStage.hide(c); } }; guard(n); return true;
+    live = { n, spark: true, end(cut) { if (live?.n !== n) return; live = null; if (cut) heminiStage.tell({ t: 'unform' }); heminiStage.hide(c); } }; guard(n, c); return true;
   }
   // 窗什么时候真的开始淡入，晶片就从什么时候起飞：窗的动画要等主线程忙完这一阵才会开始，谁也不抢跑。lead 是窗上正在走的那个动画。
   // 慢电脑上，等到这里动画可能已经走了一截，直接接上就会跳过开头。所以把 d（一个或几个元素）里还没开始的那些一起往后挪，从头拼起；已经开始的（窗后面变暗）照走
@@ -850,6 +854,8 @@ const heminiForm = (() => {
     // 手指刚按下、还没松开的这几十毫秒，把画布铺好：等点击算数时，光立刻就能走
     const tap = e => { const path = e.composedPath?.() || [], a = D.activeElement; lastTap = { x: e.clientX, y: e.clientY, at: Date.now(), path, seat: e.pointerType === 'mouse' ? led(a) ? lastTap.seat : a : null }; heminiSound.wake(); if (path.some(q => gate ? q.matches?.(gate) : /^hemini-/.test(q.id || ''))) { stand(); W.setTimeout(() => { if (standing && !live) { standing = false; heminiStage.hide(canvas()); } }, 1500); } if (first) { first = false; idle(sound, 2500); } }, near = e => { if (gate ? !e.target?.closest?.(gate) : !/^hemini-/.test(e.target?.id || '')) return; D.removeEventListener('pointerover', near, true); W.setTimeout(sound, 0); W.setTimeout(() => { if (!runtimeDisposed) warm(); }, 30); if (ready) W.setTimeout(more, 260); };
     D.addEventListener('pointerdown', tap, { capture: true, passive: true }); D.addEventListener('pointerover', near, { capture: true, passive: true }); const later = W.setTimeout(() => { if (!runtimeDisposed && W.matchMedia?.('(hover: hover)').matches) idle(() => { warm(); more(); }, 8000); }, 3000);
+    // 从旧版升级上来：旧脚本没来得及收的画布（没有记号）过一会儿还亮着，就替它收走
+    W.setTimeout(() => { for (const c of D.querySelectorAll('#hemini-layer>canvas[popover]:not([data-hm-sheet])')) c.remove(); }, 2600);
     return () => { D.removeEventListener('pointerdown', tap, true); D.removeEventListener('pointerover', near, true); W.clearTimeout(later); live?.end(true); heminiStage.end(); top?.c.remove(); top = null; warmed = false; };
   }
   function warm() { if (warmed || live || heminiFx.calm()) return; warmed = true; canvas(); heminiStage.tell({ t: 'warm' }); }
@@ -2570,7 +2576,7 @@ const { fortTooltips }=$tooltip;const { start:startUi, finish:finishUi, stop:sto
 
 
 
-const VERSION = "4.2.2";
+const VERSION = "4.2.3";
 const THEME_REV = 5;          // 主题文件改过就加一（build.mjs 里维护）
 const NS = 'fort_theme';
 const BASE = new URL('.', new URL('index.js',import.meta.url).href);
