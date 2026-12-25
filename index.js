@@ -2570,7 +2570,7 @@ const { fortTooltips }=$tooltip;const { start:startUi, finish:finishUi, stop:sto
 
 
 
-const VERSION = "4.2.1";
+const VERSION = "4.2.2";
 const THEME_REV = 5;          // 主题文件改过就加一（build.mjs 里维护）
 const NS = 'fort_theme';
 const BASE = new URL('.', new URL('index.js',import.meta.url).href);
