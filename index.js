@@ -412,9 +412,11 @@ function heminiStageCore(post, next) {
 
   // ── 碎片 ── 几拨可以同时在画，画完就把画布缩成一个点，不占显存
   function Shards(c) {
-    let g = null, list = [], raf = 0, width = 0, height = 0, k = 1;
-    const loop = () => { raf = 0; g.setTransform(k, 0, 0, k, 0, 0); g.clearRect(0, 0, width, height); const now = clock(); list = list.filter(f => f(now)); if (list.length) raf = next(loop); else { c.width = c.height = 1; post({ t: 'shards-end' }); } };
-    function add(m, draw) { g ??= c.getContext('2d'); if (!list.length || width !== m.w || height !== m.h) { width = m.w; height = m.h; k = m.k; c.width = Math.round(width * k); c.height = Math.round(height * k); } list.push(draw); if (!raf) loop(); post({ t: 'lit', n: m.n }); }
+    let g = null, list = [], raf = 0, width = 0, height = 0, k = 1, last = 0, turn = 0, late = 0;
+    // 有些软件里的浏览器内核，后台线程画着画着就不再给下一帧了，碎片会停在半空。等不到就自己接着走；连着三次等不到，告诉前台换个地方画
+    const step = () => { const me = ++turn, go = by => { if (me !== turn) return; if (by) { if (++late === 3) post({ t: 'stuck' }); } else late = 0; loop(); }; next(() => go(false)); setTimeout(() => go(true), 240); return 1; };
+    const loop = () => { raf = 0; g.setTransform(k, 0, 0, k, 0, 0); g.clearRect(0, 0, width, height); const now = clock(); list = list.filter(f => f(now)); if (list.length) raf = step(); else { turn++; c.width = c.height = 1; post({ t: 'shards-end', n: last }); } };
+    function add(m, draw) { last = m.n; g ??= c.getContext('2d'); if (!list.length || width !== m.w || height !== m.h) { width = m.w; height = m.h; k = m.k; c.width = Math.round(width * k); c.height = Math.round(height * k); } list.push(draw); if (!raf) loop(); post({ t: 'lit', n: m.n }); }
     // 碎裂：把窗口的位置切成一片片三角，从关闭按钮那一角裂开，散成光
     function shatter(m) {
       const { rects, from, hoop, light } = m;
@@ -713,9 +715,11 @@ void main(){ vec2 p = gl_FragCoord.xy/k; p.y = size.y-p.y; float a = 0.; vec2 e 
 const heminiLayer = () => { let e = D.getElementById('hemini-layer'); if (!e) { e = D.createElement('div'); e.id = 'hemini-layer'; e.style.display = 'contents'; D.body.append(e); } return e; };
 const heminiStage = (() => {
   let send = null, worker = null, page = false, dead = false, age = 0, seq = 0, mark = null; const ears = new Set(), waits = new Map();
-  const hear = m => { if (m.t === 'pong') { clearTimeout(mark); mark = null; } else if (m.t === 'lit') { waits.get(m.n)?.(); waits.delete(m.n); } else if (m.t === 'oops') console.warn('[浮城主题] 画面', m.msg); for (const f of [...ears]) f(m); };
+  const hear = m => { if (m.t === 'pong') { clearTimeout(mark); mark = null; } else if (m.t === 'lit') { waits.get(m.n)?.(); waits.delete(m.n); } else if (m.t === 'oops') console.warn('[浮城主题] 画面', m.msg); else if (m.t === 'stuck') return stall('后台线程不出画面'); for (const f of [...ears]) f(m); };
   // 后台线程用不了：换成在页面里画，画布都重新给一遍
   function fall(why) { if (dead) return; dead = true; console.warn('[浮城主题] 画面改在页面里画', why || ''); clearTimeout(mark); mark = null; try { worker?.terminate(); } catch { } worker = send = null; age++; for (const f of [...ears]) f({ t: 'again' }); }
+  // 画到一半没了动静：页面还开着的话，以后就不指望后台线程了
+  function stall(why) { if (!page && worker && !D.hidden) fall(why); }
   function port() {
     if (send) return send;
     if (!dead && typeof W.Worker === 'function' && typeof W.OffscreenCanvas === 'function' && W.HTMLCanvasElement.prototype.transferControlToOffscreen) try {
@@ -728,8 +732,9 @@ const heminiStage = (() => {
   function give(m, c) { const p = port(); if (page) return p({ ...m, canvas: c }); const o = c.transferControlToOffscreen(); p({ ...m, canvas: o }, [o]); }
   // 铺满整屏、盖在最上层、不挡操作的画布
   function sheet(t) { const c = D.createElement('canvas'); c.width = c.height = 1; c.setAttribute('aria-hidden', 'true'); c.setAttribute('popover', 'manual'); c.style.cssText = 'position:fixed;inset:0;z-index:2147483646;width:100vw;height:100vh;max-width:none;max-height:none;margin:0;padding:0;border:0;background:none;overflow:hidden;pointer-events:none'; heminiLayer().append(c); give({ t }, c); return { c, age }; }
-  const show = c => { try { if (c.matches(':popover-open')) c.hidePopover(); c.showPopover(); } catch { } }, hide = c => { try { if (c.matches(':popover-open')) c.hidePopover(); } catch { } };
-  return { give, sheet, show, hide, tell: (m, x) => port()(m, x), listen(f) { ears.add(f); return () => ears.delete(f); }, id: () => ++seq, get age() { return age; }, get inPage() { return page; },
+  // 老内核没有弹层，藏不住画布，所以连 display 一起关
+  const show = c => { c.style.display = ''; try { if (c.matches(':popover-open')) c.hidePopover(); c.showPopover(); } catch { } }, hide = c => { try { if (c.matches(':popover-open')) c.hidePopover(); } catch { } c.style.display = 'none'; };
+  return { give, sheet, show, hide, stall, tell: (m, x) => port()(m, x), listen(f) { ears.add(f); return () => ears.delete(f); }, id: () => ++seq, get age() { return age; }, get inPage() { return page; },
     // 等第一笔画上去；画面线程偶尔慢了也不干等
     lit: n => new Promise(r => { waits.set(n, r); setTimeout(() => { waits.delete(n); r(); }, 60); }),
     end() { clearTimeout(mark); mark = null; try { worker?.terminate(); } catch { } worker = send = null; age++; waits.clear(); } };
@@ -737,14 +742,16 @@ const heminiStage = (() => {
 // ── 光效 ── 开窗时从窗口底下升起来的光屑，关窗时整块窗碎成光片散掉。怎么画在 panel-stage.js，这里只管画什么、画在哪。
 // 不挡任何操作；没有东西可画时立刻停笔。系统里关了动画的人一概不画。
 const heminiFx = (() => {
-  const calm = () => !W.requestAnimationFrame || W.matchMedia?.('(prefers-reduced-motion: reduce)').matches, k = () => Math.min(1.5, W.devicePixelRatio || 1);
+  const calm = () => !W.requestAnimationFrame || W.matchMedia?.('(prefers-reduced-motion: reduce)').matches || !!D.body?.classList.contains('reduced-motion'), k = () => Math.min(1.5, W.devicePixelRatio || 1);
   function tone(host) {
     const s = W.getComputedStyle(host), pick = (name, or) => s.getPropertyValue(name).trim() || or;
     return { hoop: pick('--hoop', '240,176,83'), light: host.classList.contains('light-ink') };
   }
   // 碎片都画在同一张画布上，几拨可以同时在画
-  let top = null; heminiStage.listen(m => { if (m.t === 'shards-end' && top) heminiStage.hide(top.c); });
-  const draw = m => { if (!top || top.age !== heminiStage.age || !top.c.isConnected) { top?.c.remove(); top = heminiStage.sheet('shards'); } heminiStage.show(top.c); const n = heminiStage.id(); heminiStage.tell({ ...m, n, w: W.innerWidth, h: W.innerHeight, k: k() }); return heminiStage.lit(n); };
+  // 画完了后台会说一声，这时把画布藏起来。万一它一直不说（线程停了、软件切到后台），到点就由这里收走，碎片绝不能留在屏幕上
+  let top = null, last = 0, due = 0; const drop = () => { clearTimeout(due); due = 0; D.removeEventListener('visibilitychange', away); top?.c.remove(); top = null; }, away = () => { if (D.hidden) drop(); };
+  heminiStage.listen(m => { if (m.t === 'again') drop(); if (m.t !== 'shards-end' || m.n !== last || !top) return; clearTimeout(due); due = 0; D.removeEventListener('visibilitychange', away); heminiStage.hide(top.c); });
+  const draw = m => { if (!top || top.age !== heminiStage.age || !top.c.isConnected) { top?.c.remove(); top = heminiStage.sheet('shards'); } heminiStage.show(top.c); const n = last = heminiStage.id(); clearTimeout(due); due = setTimeout(() => { drop(); heminiStage.stall('碎片停住了'); }, 2400); D.addEventListener('visibilitychange', away); heminiStage.tell({ ...m, n, w: W.innerWidth, h: W.innerHeight, k: k() }); return heminiStage.lit(n); };
   // 碎裂：从 from 那一角裂开，散成光。画上第一笔就回话，这时再把窗收走，中间不会空一下
   function shatter(rects, host, from, as) { if (calm() || !rects.length) return Promise.resolve(); const { hoop, light } = as || tone(host); return draw({ t: 'shatter', rects: rects.map(r => ({ left: r.left, top: r.top, width: r.width, height: r.height, round: !!r.round })), from: { x: from.x, y: from.y }, hoop: String(hoop), light: !!light }); }
   function burst(r, host) { if (calm()) return; draw({ t: 'burst', r: { left: r.left, top: r.top, right: r.right, bottom: r.bottom }, hoop: tone(host).hoop }); }
@@ -770,18 +777,20 @@ const heminiForm = (() => {
   const box = r => [[r.left, r.top], [r.right, r.top], [r.right, r.bottom], [r.left, r.bottom]];
   let warmed = false, top = null, live = null, broken = false, standing = false, stood = 0, lifted = 0; heminiStage.listen(m => { if (m.t === 'formed' && live?.n === m.n) live.end(); if (m.t === 'noform') { broken = true; console.warn('[浮城主题] 开窗动画', m.msg); } if (m.t === 'again') broken = false; });
   const canvas = () => { if (!top || top.age !== heminiStage.age || !top.c.isConnected) { top?.c.remove(); top = heminiStage.sheet('formcanvas'); } return top.c; };
+  // 一直等不到“拼好了”，就自己收走，不能让晶片盖在窗上
+  const guard = n => { W.setTimeout(() => { if (live?.n !== n) return; live.end(true); heminiStage.stall('开窗动画停住了'); }, 5000); };
   // 按下时铺好的画布压在刚打开的窗底下，重新升到最上面；开机时铺的本来就在最上面
   // panes：每扇窗的四个角；thread：圆钮那一列的位置；space：要不要让整个屏幕跟着荡一圈
   // 画布铺在最上层，不受窗口边界限制，晶片才能从窗外飞进来
   function play({ panes, from, thread, light, hoop = [240, 176, 83], space = true, cell = 66, pace = 1, at = 0, done }) {
     const joins = space && live?.spark ? live.n : 0; if (joins) live = null; else live?.end(true); if (broken || !panes.length) { done?.(); return null; } const c = canvas(), n = heminiStage.id(); if (standing !== 'top' && !(W.performance.now() - lifted < 1500)) heminiStage.show(c); standing = false; lifted = 0; heminiStage.tell({ t: 'form', n, joins, panes, from: { x: from.x, y: from.y }, thread: thread || null, light: !!light, hoop, space, cell, pace, at, w: W.innerWidth, h: W.innerHeight, dpr: W.devicePixelRatio || 1 });
-    live = { n, end(cut) { if (live?.n !== n) return; live = null; if (cut) heminiStage.tell({ t: 'unform' }); heminiStage.hide(c); done?.(); } }; return () => live?.n === n && live.end(true);
+    live = { n, end(cut) { if (live?.n !== n) return; live = null; if (cut) heminiStage.tell({ t: 'unform' }); heminiStage.hide(c); done?.(); } }; guard(n); return () => live?.n === n && live.end(true);
   }
   // 点下去的那一刻，先让光从点的地方走出去。窗还在搭，主线程会停一两百毫秒（慢电脑上能到一秒）；光在后台线程里画，照走不误。窗搭好以后 play 接着这圈光往下拼
   function spark({ from, light, hoop = [240, 176, 83] }) {
     // 画布要先铺好、至少露过一帧，光才能马上看见；没铺好就算了，等窗搭好再一起走
     if (broken || live || !standing || W.performance.now() - stood < 14 || heminiFx.calm()) return false; const n = heminiStage.id(), c = canvas(); standing = false; heminiStage.tell({ t: 'form', n, spark: true, panes: [], from: { x: from.x, y: from.y }, thread: null, light: !!light, hoop, space: true, cell: 66, pace: 1, at: 0, w: W.innerWidth, h: W.innerHeight, dpr: W.devicePixelRatio || 1 });
-    live = { n, spark: true, end(cut) { if (live?.n !== n) return; live = null; if (cut) heminiStage.tell({ t: 'unform' }); heminiStage.hide(c); } }; return true;
+    live = { n, spark: true, end(cut) { if (live?.n !== n) return; live = null; if (cut) heminiStage.tell({ t: 'unform' }); heminiStage.hide(c); } }; guard(n); return true;
   }
   // 窗什么时候真的开始淡入，晶片就从什么时候起飞：窗的动画要等主线程忙完这一阵才会开始，谁也不抢跑。lead 是窗上正在走的那个动画。
   // 慢电脑上，等到这里动画可能已经走了一截，直接接上就会跳过开头。所以把 d（一个或几个元素）里还没开始的那些一起往后挪，从头拼起；已经开始的（窗后面变暗）照走
@@ -2377,8 +2386,9 @@ function mountDial(bin, opts, ui) {
     const n = items.length; if (!n) return; const side = onSide(), W = innerWidth, H = innerHeight, half = (side ? H : Math.min(W, 520)) / 2, step = 165 / Math.max(9, n) * Math.PI / 180, R = (half - 7) / Math.sin(step * (Math.max(9, n) - 1) / 2), gone = away.v / 100; let best = 0, near = 9;
     for (const [i, x] of items.entries()) {
       const d = off(i), a = d * step, c = Math.cos(a), along = Math.sin(a) * R, dip = (1 - c) * 13, s = (.50 + .50 * c) * (side ? .92 : 1); if (Math.abs(d) < near) { near = Math.abs(d); best = i; }
-      const px = side ? safe[1] + 36 - dip - gone * (90 + safe[1]) : W / 2 + along, py = side ? H / 2 + along : safe[0] + 32 - dip - gone * (84 + safe[0]);
-      drive(x.el, { transform: `translate3d(${(px - 24).toFixed(2)}px,${(py - 24).toFixed(2)}px,0) scale(${s.toFixed(3)})`, opacity: clamp((c - .10) * 1.9, 0, 1).toFixed(3), zIndex: 3010 + Math.round(c * 10) });
+      // 两头那枚缩小了也不能伸出屏幕，不然整页会被撑宽。往里收会和旁边那枚叠上，所以排到第五格就看不见了
+      const edge = 24 * s + 4, inside = (v, len) => clamp(v, edge, len - edge), px = side ? safe[1] + 36 - dip - gone * (90 + safe[1]) : inside(W / 2 + along, W), py = side ? inside(H / 2 + along, H) : safe[0] + 32 - dip - gone * (84 + safe[0]);
+      drive(x.el, { transform: `translate3d(${(px - 24).toFixed(2)}px,${(py - 24).toFixed(2)}px,0) scale(${s.toFixed(3)})`, opacity: (clamp((c - .10) * 1.9, 0, 1) * clamp((5 - Math.abs(d)) * 1.4, 0, 1)).toFixed(3), zIndex: 3010 + Math.round(c * 10) });
     }
     drive(brow, { opacity: (1 - gone).toFixed(3), transform: side ? `translate3d(${(-gone * 60).toFixed(1)}px,0,0)` : `translate3d(0,${(-gone * 60).toFixed(1)}px,0)` });
     if (best !== mid) { const first = mid < 0; mid = best; tag.textContent = items[mid].name; if (!first && held?.moved) { sound.play('step', mid / n); buzz(5); } }
@@ -2432,13 +2442,15 @@ function mountDeck(bin, opts, ui) {
   const faces = [[log, -1, '剧情'], [sheld, 0, ''], [now, 1, '本轮']], turn = new Spring(0, 130, 21); let at = 0, held = null, busy = false; const tabs = [];
   for (const [side, name] of [[-1, '剧情'], [1, '本轮']]) { const b = document.createElement('button'); b.type = 'button'; b.className = 'fort-edge'; b.dataset.side = side < 0 ? 'l' : 'r'; b.setAttribute('aria-label', '打开「' + name + '」'); b.innerHTML = '<i></i>'; document.body.append(bin.node(b)); bin.on(b, 'click', () => to(side)); tabs.push(b); }
   const usable = () => onPhone() && marked('chat') && !marked('menu') && !marked('start') && !marked('hold') && !document.querySelector('dialog[open]');
+  // 转过去的那面要暗下来。整面变透明会把后面的浮城透出来，所以面本身不动，上面盖一层暗色
+  const veils = faces.map(([e]) => { const i = document.createElement('i'); i.className = 'fort-veil'; i.setAttribute('aria-hidden', 'true'); (e === sheld ? e : e.querySelector('.fort-win') || e).append(bin.node(i)); return i; });
   let W = innerWidth; bin.on(window, 'resize', () => { W = innerWidth; });
   function paint() {
     const t = turn.v / 100;
-    for (const [e, k] of faces) { const a = k - t, see = Math.abs(a) < .995; drive(e, { transform: `perspective(${Math.round(W * 2.6)}px) translate3d(0,0,${-W / 2}px) rotateY(${(a * 90).toFixed(3)}deg) translate3d(0,0,${W / 2}px)`, opacity: see ? (1 - Math.min(.55, Math.abs(a) * .62)).toFixed(3) : '0' }); }
+    for (const [n, [e, k]] of faces.entries()) { const a = k - t, see = Math.abs(a) < .995; drive(veils[n], { opacity: Math.min(.58, Math.abs(a) * .66).toFixed(3) }); drive(e, { transform: `perspective(${Math.round(W * 2.6)}px) translate3d(0,0,${-W / 2}px) rotateY(${(a * 90).toFixed(3)}deg) translate3d(0,0,${W / 2}px)`, opacity: see ? '1' : '0' }); }
   }
   function begin() { if (busy) return; busy = true; mark('face'); mark('turning'); }
-  function end() { if (at) ui.hud?.look(); busy = false; mark('turning', false); for (const [e] of faces) undrive(e); mark('face', at !== 0); mark('face-l', at < 0); mark('face-r', at > 0); }
+  function end() { if (at) ui.hud?.look(); busy = false; mark('turning', false); for (const e of [...faces.map(f => f[0]), ...veils]) undrive(e); mark('face', at !== 0); mark('face-l', at < 0); mark('face-r', at > 0); }
   const tick = dt => { if (held) return false; const more = turn.step(dt) && (Math.abs(turn.v - turn.to) > .3 || Math.abs(turn.s) > 9); if (more) { paint(); return true; } turn.jump(at * 100); end(); return false; };
   function to(k, v = 0) { if (k && !usable()) return; k = clamp(k, -1, 1); const was = at; at = k; begin(); turn.to = k * 100; turn.s = v; if (calm()) { turn.jump(k * 100); return end(); } if (was !== k) { sound.play('page'); buzz(9); } paint(); wake(tick); }
 
@@ -2462,7 +2474,7 @@ function mountDeck(bin, opts, ui) {
   // 换了一份存档，就转回正面看它
   { const c = SillyTavern.getContext(), n = c.eventTypes.CHAT_CHANGED; let id = c.chatId; const came = v => { if (v === id) return; id = v; if (at && onPhone()) to(0); }; c.eventSource.on(n, came); bin.add(() => c.eventSource.removeListener(n, came)); }
   bin.on(document, 'keydown', e => { if (e.key === 'Escape' && at) { e.preventDefault(); e.stopPropagation(); to(0); } }, true);
-  bin.add(() => { sleep(tick); for (const [e] of faces) undrive(e); for (const k of ['face', 'face-l', 'face-r', 'turning']) mark(k, false); });
+  bin.add(() => { sleep(tick); for (const e of [...faces.map(f => f[0]), ...veils]) undrive(e); for (const k of ['face', 'face-l', 'face-r', 'turning']) mark(k, false); });
   return { to, get at() { return at; } };
 }
 
@@ -2558,7 +2570,7 @@ const { fortTooltips }=$tooltip;const { start:startUi, finish:finishUi, stop:sto
 
 
 
-const VERSION = "4.2.0";
+const VERSION = "4.2.1";
 const THEME_REV = 5;          // 主题文件改过就加一（build.mjs 里维护）
 const NS = 'fort_theme';
 const BASE = new URL('.', new URL('index.js',import.meta.url).href);
