@@ -2674,7 +2674,7 @@ const { fortTooltips }=$tooltip;const { start:startUi, finish:finishUi, stop:sto
 // TauriTavern 的版面有几处和酒馆不一样，给样式留个记号。这两个量都是它写明的对外标记，酒馆里没有
 if (window.__TAURI_RUNNING__ === true || window.__TAURITAVERN__) document.documentElement.dataset.fortHost = 'tauri';
 
-const VERSION = "4.2.5";
+const VERSION = "4.2.6";
 const THEME_REV = 5;          // 主题文件改过就加一（build.mjs 里维护）
 const NS = 'fort_theme';
 const BASE = new URL('.', new URL('index.js',import.meta.url).href);
