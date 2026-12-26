@@ -1435,6 +1435,24 @@ html[data-fort-phone][data-fort-theme=paper] body :is(#fort-start .fort-win){bac
 /* 投影脚下那圈光比屏幕宽，裁到屏幕边，不然标题画面会把整页撑宽 */
 [data-fort-phone] #fort-start{overflow-x:clip}
 
+/* ── 好按、不误触 ── */
+/* 滑块上只认横着拖，往上往下照常翻页（数值不被带动由 ui/hand.js 管） */
+[data-fort-phone] input[type=range]{touch-action:pan-y}
+/* 太小的几样放大到手指按得准。图标本身不变大，只把能按的范围往外放 */
+[data-fort-phone] .paginationjs .paginationjs-pages li>a{min-width:38px;height:40px} [data-fort-phone] #persona_pagination_container .paginationjs-pages li{width:auto}
+[data-fort-phone] #bg_tabs .bg_tab_button a{display:grid;place-items:center;height:42px;padding:0 18px}[data-fort-phone] :where(.neo-range-input):not(fort-x.fort-x.fort-x),
+[data-fort-phone] :where(.range-block-counter input):not(fort-x.fort-x.fort-x),
+[data-fort-phone] :is(.range-block-counter input.text_pole){height:36px;min-width:44px!important}[data-fort-phone] #top-settings-holder :where(.editor_maximize):not(#fort-x),
+[data-fort-phone] #top-settings-holder :where(.notes-link):not(#fort-x),
+[data-fort-phone] #top-settings-holder :where(.rm_stats_button):not(#fort-x),
+[data-fort-phone] #top-settings-holder :is(#hideCharPanelAvatarButton){position:relative}[data-fort-phone] #top-settings-holder :where(.editor_maximize):not(#fort-x)::after,
+[data-fort-phone] #top-settings-holder :where(.notes-link):not(#fort-x)::after,
+[data-fort-phone] #top-settings-holder :where(.switch_input_type_icon):not(#fort-x)::after,
+[data-fort-phone] #top-settings-holder :where(.rm_stats_button):not(#fort-x)::after,
+[data-fort-phone] #top-settings-holder :is(#hideCharPanelAvatarButton)::after{content:"";position:absolute;inset:-7px}
+/* 世界书条目：竖着拿时，主要关键词、逻辑、可选过滤器一行一个，不再挤成三条窄缝 */
+[data-fort-phone]:not([data-fort-land]) .world_entry [name=keywordsAndLogicBlock]{flex-direction:column;align-items:stretch;gap:10px} [data-fort-phone]:not([data-fort-land]) .world_entry [name=keywordsAndLogicBlock]>.world_entry_form_control{flex:none;width:100%} [data-fort-phone]:not([data-fort-land]) .world_entry [name=keywordsAndLogicBlock]>.world_entry_form_control>small{text-align:left} [data-fort-phone]:not([data-fort-land]) .world_entry [name=keywordsAndLogicBlock] select[name=entryLogicType]{width:100%}
+
 /* ══ 补漏 ══ 原先没管到的几处，酒馆和 TauriTavern 都用 */
 
 /* ── 提示词编辑窗 ── 它挂在页面最外层，不在设置页里：薄片和别的窗一样，保存是主按钮 */
