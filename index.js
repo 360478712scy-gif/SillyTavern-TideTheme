@@ -217,8 +217,10 @@ function still(who, on, wait = 170) {
   if (on) covers.add(who); else covers.delete(who); clearTimeout(frost);
   const put = v => { if (v === cold) return; cold = v;
     // 冻住的地方，没走完的淡入淡出会永远停在“正在动”，浏览器每一帧都要去算它一次。先让它们走到头
-    if (v) for (const a of document.getAnimations()) { const e = a.effect?.target; if (a.transitionProperty && a.playState === 'running' && e?.closest?.('#sheld,#fort-log,#fort-now')) try { a.finish(); } catch { /* 走不到头的不管 */ } }
-    for (const id of ['sheld', 'fort-log', 'fort-now']) document.getElementById(id)?.toggleAttribute('data-fort-still', v); for (const f of froze) f(v); };
+    // 只问这三块自己的，别问整页的：Safari 那一系内核给整页的动画排先后时，偶尔会把页面弄崩（换过几次主题以后必现）
+    const parts = ['sheld', 'fort-log', 'fort-now'].map(id => document.getElementById(id)).filter(Boolean);
+    if (v) for (const e of parts) for (const a of e.getAnimations({ subtree: true })) if (a.transitionProperty && a.playState === 'running') try { a.finish(); } catch { /* 走不到头的不管 */ }
+    for (const e of parts) e.toggleAttribute('data-fort-still', v); for (const f of froze) f(v); };
   if (covers.size) frost = setTimeout(() => put(true), wait); else put(false);
 }
 
@@ -254,12 +256,14 @@ function undrive(el) { driven.get(el)?.a.cancel(); driven.delete(el); }
 
 // 收拾现场用：换成别的主题时，把监听、节点、动画一次清干净
 class Bin {
-  constructor() { this.items = []; }
+  constructor() { this.items = []; this.over = false; }
   add(fn) { this.items.push(fn); return fn; }
   on(el, type, fn, opt) { el.addEventListener(type, fn, opt); this.add(() => el.removeEventListener(type, fn, opt)); }
+  // 听酒馆的事件。酒馆发事件时先把听的人抄成一份名单再挨个叫：排在前面的要是换掉了主题（有的客户端能给角色绑主题，一进聊天就换），这边已经收摊，名单上却还有我们。所以叫到时先看还在不在
+  hear(name, fn) { if (!name) return; const { eventSource: es } = SillyTavern.getContext(), f = (...a) => this.over ? undefined : fn(...a); es.on(name, f); this.add(() => es.removeListener(name, f)); }
   node(el) { this.add(() => el.remove()); return el; }
   observe(obs, ...targets) { for (const [t, o] of targets) obs.observe(t, o); this.add(() => obs.disconnect()); return obs; }
-  empty() { for (const fn of this.items.splice(0).reverse()) { try { fn(); } catch (e) { console.warn('[浮城主题] 清理时出错', e); } } }
+  empty() { this.over = true; for (const fn of this.items.splice(0).reverse()) { try { fn(); } catch (e) { console.warn('[浮城主题] 清理时出错', e); } } }
 }
 
 // 两侧斜放的窗，跟着鼠标微微转一点。pairs：[元素, 平时的角度]；live() 为假时不算
@@ -289,7 +293,7 @@ const $ui_lit=(()=>{// 玻璃的深浅跟着背景的亮暗走，只有下面这
 // 要是写在 <html> 上，聊天里每一个元素都得跟着重算一遍，正好卡在进存档那一下。build.mjs 把样式里的 %LIT% 换成这一串。
 const LIT = '.fort-win,#send_form,#chat,#fort-grade,#fort-menu .veil,#fort-menu .frame::after,#fort-start .mid::before,#fort-start .acts button,#fort-start .base kbd,#top-settings-holder .drawer-content.pinnedOpen';
 // 酒馆自己的界面都在这些框里。消息正文和卡片自带的界面不归我们管。样式里写 %UI% 就是这一串
-const UI = '#top-bar,#top-settings-holder,#movingDivs,#options,#extensionsMenu,#character_context_menu,#sd_dropdown,#character_popup,#shadow_select_chat_popup,#shadow_popup,#toast-container,.popup,.select2-container,.ui-menu,.ui-autocomplete';
+const UI = '#top-bar,#top-settings-holder,#movingDivs,#options,#extensionsMenu,#character_context_menu,#sd_dropdown,#character_popup,#shadow_select_chat_popup,#shadow_popup,#completion_prompt_manager_popup,#toast-container,.popup,.select2-container,.ui-menu,.ui-autocomplete';
 
 return{LIT,UI};})();
 // ═══ ui/world.js
@@ -319,7 +323,7 @@ function mountWorld(bin, opts) {
   const small = u => { const m = /^\/characters\/([^/?#]+)$/.exec(u); return m ? '/thumbnail?type=avatar&file=' + m[1] : u; };      // 看颜色用小图就够
   function hue(src) { if (!src) return Promise.resolve(null); if (!hues.has(src)) hues.set(src, new Promise(ok => { const p = new Image(); p.onload = () => ok(read(p)); p.onerror = () => ok(null); p.src = small(src); })); return hues.get(src); }
   function look(src) { if (src === seen) return; seen = src || ''; if (!src) return tint(null); hue(src).then(c => { if (seen === src) tint(c); }); }
-  let lit = '', sheet = null; const lum = v => { const s = v.toFixed(2); if (s === lit) return; lit = s; const css = `${LIT}{--fort-lum:${s}}`; try { if (!sheet) { sheet = new CSSStyleSheet(); document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]; } sheet.replaceSync(css); } catch { sheet = null; let e = document.getElementById('fort-lit'); if (!e) { e = document.createElement('style'); e.id = 'fort-lit'; document.head.append(bin.node(e)); } e.textContent = css; } }; bin.add(() => { document.adoptedStyleSheets = document.adoptedStyleSheets.filter(x => x !== sheet); });
+  let lit = '', sheet = null; const lum = v => { const s = v.toFixed(2); if (s === lit || bin.over) return; lit = s; const css = `${LIT}{--fort-lum:${s}}`; try { if (!sheet) { sheet = new CSSStyleSheet(); document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]; } sheet.replaceSync(css); } catch { sheet = null; let e = document.getElementById('fort-lit'); if (!e) { e = document.createElement('style'); e.id = 'fort-lit'; document.head.append(bin.node(e)); } e.textContent = css; } }; bin.add(() => { document.adoptedStyleSheets = document.adoptedStyleSheets.filter(x => x !== sheet); });
 
   // ── 画布 ──
   let send = null, worker = null, local = null, cv = null, dead = false; const hooks = {}, waits = new Map(); let up, seq = 0; const ready = new Promise(r => { up = r; });
@@ -358,7 +362,7 @@ function mountWorld(bin, opts) {
   let bgs = null, glob = null; import('/scripts/backgrounds.js').then(m => { bgs = m; }, () => {}); const global = () => bgs?.background_settings?.url ?? null, picked = () => { const u = global(); if (u == null || u === glob) return false; const first = glob == null; glob = u; return !first; };
   const files = n => ({ key: n, pic: at(n + tail + '.webp'), map: at(n + tail + '-map.webp'), back: at(n + tail + '-back.webp') });
   function scene(force) {
-    const own = locked() || set.scene === 'own', u = own ? urlOf() : '', blank = own && (!u || /__transparent/.test(u)), name = own ? '' : SCENES[set.scene] ? set.scene : room, k = blank ? 'none' : own ? u : name; if (k === key && !force) return; const quick = !key || force; key = k; S.name = name; S.pic = blank ? '' : own ? u : at(name + tail + '.webp'); if (S.pic) got({ t: 'pic', url: S.pic });
+    if (dead) return; const own = locked() || set.scene === 'own', u = own ? urlOf() : '', blank = own && (!u || /__transparent/.test(u)), name = own ? '' : SCENES[set.scene] ? set.scene : room, k = blank ? 'none' : own ? u : name; if (k === key && !force) return; const quick = !key || force; key = k; S.name = name; S.pic = blank ? '' : own ? u : at(name + tail + '.webp'); if (S.pic) got({ t: 'pic', url: S.pic });
     mark('own', own); if (own) bright(u); else lum(SCENES[name][1]); if (blank) { cv.style.visibility = 'hidden'; return; } cv.style.visibility = '';
     if (marked('flat')) { cv.style.backgroundImage = own ? 'none' : `url("${at(name + tail + '.webp')}")`; return; }
     go('to', { key: k, quick, keep: ['hall', 'city'] }); go('place', own ? { key: k, pic: new URL(u, location.href).href } : files(name));
@@ -369,7 +373,7 @@ function mountWorld(bin, opts) {
   // 玩家的图片有多亮：白墙、雪地、晴天这类，玻璃要压得更深，字才看得清
   function bright(u) { if (!u) return lum(0); const p = new Image(); p.onerror = () => lum(.35); p.onload = () => { try { const c = document.createElement('canvas'), g = c.getContext('2d', { willReadFrequently: true }); c.width = 24; c.height = 14; g.drawImage(p, 0, 0, 24, 14); const d = g.getImageData(0, 0, 24, 14).data; let s = 0; for (let i = 0; i < d.length; i += 4) s += (d[i] * .3 + d[i + 1] * .59 + d[i + 2] * .11) / 255 * (d[i + 3] / 255); lum(s / (d.length / 4)); } catch { lum(.35); } }; p.src = u; }
   if (bg) { last = urlOf(); bin.observe(new MutationObserver(() => { const u = urlOf(); if (u === last) return scene(); last = u; if (settled && !locked() && picked()) { set.scene = 'own'; opts.save?.(); S.changed?.(); } scene(); }), [bg, { attributes: true, attributeFilter: ['style', 'class'] }]); }
-  const { eventSource: es, eventTypes: ev } = SillyTavern.getContext(), hear = (n, fn) => { if (!n) return; es.on(n, fn); bin.add(() => es.removeListener(n, fn)); };
+  const { eventTypes: ev } = SillyTavern.getContext(), hear = (n, fn) => bin.hear(n, fn);
   hear(ev.APP_READY, () => setTimeout(() => { last = urlOf(); glob = global(); settled = true; }, 400)); if (!document.getElementById('preloader')) setTimeout(() => { glob = global(); settled = true; }, 400); hear(ev.CHAT_CHANGED, id => { if (id && mode === 'dive') move('city'); settled = false; setTimeout(() => { last = urlOf(); settled = true; scene(); }, 60); });
 
   // ── 现在在干什么 ── 看 <html> 上的记号就知道
@@ -390,7 +394,7 @@ function mountWorld(bin, opts) {
 
 return{SCENES,mountWorld};})();
 // ═══ shared/fx.js
-const $shared_fx=(()=>{const W = window, D = document; let runtimeDisposed = false; const COACH_CSS = "/* 引导：其余地方压暗，目标套上取景框，牵一根线到说明窗 */\n.co-spot { position: absolute; z-index: 20; inset: 0; background: repeating-linear-gradient(0deg, rgba(255, 255, 255, .022) 0 1px, transparent 1px 3px), rgba(4, 7, 10, .74); animation: hm-dim .3s ease-out; } :host(.light-ink) .co-spot { background: repeating-linear-gradient(0deg, rgba(255, 255, 255, .05) 0 1px, transparent 1px 3px), rgba(34, 44, 50, .56); }\n.co-ring { --a: linear-gradient(rgb(var(--fort-hoop)), rgb(var(--fort-hoop))); position: absolute; z-index: 21; pointer-events: none; box-shadow: 0 0 0 1px rgba(var(--fort-hoop), .30), 0 0 34px -4px rgba(var(--fort-hoop), .28); } .co-ring::before { content: \"\"; position: absolute; inset: -6px; background: var(--a) 0 0/18px 2px, var(--a) 0 0/2px 18px, var(--a) 100% 0/18px 2px, var(--a) 100% 0/2px 18px, var(--a) 0 100%/18px 2px, var(--a) 0 100%/2px 18px, var(--a) 100% 100%/18px 2px, var(--a) 100% 100%/2px 18px; background-repeat: no-repeat; } .co-ring::after { content: \"\"; position: absolute; left: 0; right: 0; top: 0; height: 100%; background: linear-gradient(180deg, transparent calc(100% - 46px), rgba(var(--fort-hoop), .16) calc(100% - 1px), rgba(var(--fort-hoop), .8) calc(100% - 1px)); clip-path: inset(0); animation: hm-sweep 3.4s cubic-bezier(.5, 0, .5, 1) infinite; }\n@keyframes hm-sweep { 0% { transform: translateY(-100%); opacity: 1; } 46% { transform: none; opacity: 1; } 58%, 100% { transform: none; opacity: 0; } } .co-ring.pop::before { animation: hm-lockon .5s cubic-bezier(.2, 1.3, .4, 1); } @keyframes hm-lockon { from { inset: -34px; opacity: 0; } } .co-ring { overflow: visible; } .co-ring::after { will-change: transform; }\n.lead { position: absolute; z-index: 21; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; opacity: 0; transition: opacity .2s; } .lead[data-on] { opacity: 1; } .lead path { fill: none; stroke: rgb(var(--fort-hoop)); stroke-width: 1.4; } .lead circle { fill: var(--fort-solid); stroke: rgb(var(--fort-hoop)); stroke-width: 1.6; }\n.co-tap { position: absolute; z-index: 21; left: 0; top: 0; width: 0; height: 0; pointer-events: none; } .co-tap::before, .co-tap::after { content: \"\"; position: absolute; left: -21px; top: -21px; width: 42px; height: 42px; border-radius: 50%; border: 2px solid #fff; animation: hm-tap 1.5s ease-out infinite; } .co-tap::after { animation-delay: .5s; } @keyframes hm-tap { from { opacity: .95; scale: .2; } to { opacity: 0; scale: 1.15; } }\n/* 说明窗：和系统菜单同一种烟色玻璃，左上是步骤编号，下面一排分段进度 */\n.co-bub { --glass: linear-gradient(180deg, rgba(var(--fort-hoop), .10), rgba(var(--fort-hoop), .02) 74px, transparent), rgba(16, 20, 24, .97); --a: linear-gradient(rgb(var(--fort-hoop)), rgb(var(--fort-hoop))); position: absolute; z-index: 22; left: 0; top: 0; width: min(372px, calc(100vw - 24px)); background: var(--glass); color: var(--fort-ink); box-shadow: inset 0 0 0 1px rgba(var(--fort-hoop), .34), 0 34px 80px -20px #000, 0 0 60px -20px rgba(var(--fort-hoop), .35); } :host(.light-ink) .co-bub { --glass: linear-gradient(180deg, rgba(var(--fort-hoop), .13), rgba(var(--fort-hoop), .02) 74px, transparent), rgba(252, 252, 251, .985); box-shadow: inset 0 0 0 1px rgba(var(--fort-hoop), .55), 0 34px 80px -24px rgba(30, 40, 46, .7); }\n.co-bub::after { content: \"\"; position: absolute; inset: -1px; pointer-events: none; background: var(--a) 0 0/14px 2px, var(--a) 0 0/2px 14px, var(--a) 100% 0/14px 2px, var(--a) 100% 0/2px 14px, var(--a) 0 100%/14px 2px, var(--a) 0 100%/2px 14px, var(--a) 100% 100%/14px 2px, var(--a) 100% 100%/2px 14px; background-repeat: no-repeat; }\n.co-b-in { padding: 17px 22px 16px; } .co-b-hd { display: flex; align-items: baseline; gap: 13px; padding-right: 26px; } .co-b-hd b { font: 300 32px/38px var(--fort-num); letter-spacing: -.01em; color: var(--fort-brass); font-variant-numeric: tabular-nums; } .co-b-hd h3 { font: 600 18px/38px var(--fort-head); letter-spacing: .05em; }\n.co-b-bar { display: flex; gap: 3px; margin: 9px 0 14px; } .co-b-bar i { flex: 1; height: 3px; background: var(--fort-edge); transition: background-color .3s; } .co-b-bar [data-ok] { background: var(--fort-fill); } .co-b-bar [data-now] { background: linear-gradient(90deg, var(--fort-fill) 50%, var(--fort-edge) 0); animation: hm-now 1.2s ease-in-out infinite; } @keyframes hm-now { 50% { opacity: .45; } }\n.co-b-t { font-size: 14.5px; line-height: 1.75; color: var(--fort-ink2); }\n.co-b-task { position: relative; display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 12px; align-items: start; margin-top: 15px; padding: 11px 14px; overflow: hidden; font: 560 14.5px/1.55 var(--fort-head); background: rgba(var(--fort-hoop), .11); box-shadow: inset 2px 0 0 var(--fort-fill); transition: background-color .3s, box-shadow .3s; } .co-b-task i { position: relative; width: 16px; height: 16px; margin-top: 3px; box-shadow: inset 0 0 0 1.5px var(--fort-fill); } .co-b-task i::before { content: \"\"; position: absolute; inset: 4.5px; background: var(--fort-fill); animation: hm-now 1.2s ease-in-out infinite; }\n.co-b-task[data-ok] { background: rgba(127, 211, 221, .12); box-shadow: inset 2px 0 0 var(--fort-teal); } .co-b-task[data-ok] i { box-shadow: none; background: var(--fort-teal); } .co-b-task[data-ok] i::before { inset: 2px 5px 5px; width: 5px; height: 9px; background: none; border: solid var(--fort-solid); border-width: 0 2px 2px 0; rotate: 42deg; animation: none; } .co-bub[data-won] .co-b-task::after { content: \"\"; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 30%, rgba(127, 211, 221, .5) 50%, transparent 70%); animation: hm-wipe .7s ease-out both; } @keyframes hm-wipe { from { transform: translateX(-100%); } to { transform: translateX(100%); } }\n.co-b-ways { display: grid; gap: 5px; margin-top: 12px; } .co-b-way { min-height: 40px; padding: 0 14px; font: 560 14px/1 var(--fort-head); background: linear-gradient(var(--fort-fill), var(--fort-fill)) 0 0/0% 100% no-repeat, var(--fort-win2); box-shadow: inset 0 0 0 1px var(--fort-edge); transition: background-size .28s var(--fort-ease), color .1s; } .co-b-way.main { background: var(--fort-fill); color: var(--fort-on-fill); box-shadow: none; } @media (hover: hover) { .co-b-way:hover { background-size: 100% 100%, auto; color: var(--fort-on-fill); } .co-b-way.main:hover { background: var(--fort-fill2); } }\n.co-b-foot { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 10px 22px 12px; border-top: 1px solid var(--fort-edge2); background: var(--fort-win2); } .co-bub:not([data-mid]) .co-b-b { margin-inline: -12px; } .co-b-b { min-height: 38px; padding: 0 12px; font: 500 14px/1 var(--fort-head); color: var(--fort-ink2); } .co-b-b:hover { color: var(--fort-brass); } .co-b-go { min-height: 40px; min-width: 104px; padding: 0 20px; font: 620 14.5px/1 var(--fort-head); color: var(--fort-on-fill); background: var(--fort-fill); transition: background-color .16s; } .co-b-go:hover { background: var(--fort-fill2); } .co-bub[data-won] .co-b-go { animation: hm-call 1.5s ease-in-out .5s infinite; } @keyframes hm-call { 50% { box-shadow: 0 0 0 6px rgba(var(--fort-hoop), .20); } }\n.co-b-x { position: absolute; right: 13px; top: 20px; width: 30px; min-height: 30px; color: var(--fort-ink3); } .co-b-x::before, .co-b-x::after { content: \"\"; position: absolute; left: 50%; top: 50%; width: 13px; height: 1.6px; margin: -1px 0 0 -6.5px; background: currentColor; rotate: 45deg; } .co-b-x::after { rotate: -45deg; } .co-b-x:hover { color: var(--fort-brass); }\n/* 开场和收尾：正中一扇，顶上是缩小的投影盘 */\n.co-bub[data-mid] { width: min(500px, calc(100vw - 24px)); text-align: center; } .co-bub[data-mid] .co-b-in { padding: 30px 38px 22px; } .co-bub[data-mid] h3 { margin-top: 16px; font: 600 24px/1.4 var(--fort-head); letter-spacing: .08em; } .co-bub[data-mid] .co-b-t { margin-top: 8px; font-size: 15px; } .co-bub[data-mid] .co-b-foot { justify-content: center; gap: 12px; padding: 14px 24px 18px; } .co-bub[data-mid] :is(.co-b-b, .co-b-go) { min-width: 132px; min-height: 44px; font-size: 15px; } .co-bub[data-mid] .co-b-b { box-shadow: inset 0 0 0 1px var(--fort-edge); }\n.co-b-disc { position: relative; width: 104px; height: 104px; margin: 0 auto; display: grid; place-items: center; color: var(--fort-brass); } .co-b-disc .glyph { width: 34px; height: 34px; } .co-b-disc i { position: absolute; border-radius: 50%; } .co-b-disc i:nth-child(1) { inset: 0; box-shadow: inset 0 0 0 1.4px var(--fort-fill); } .co-b-disc i:nth-child(2) { inset: 7px; background: repeating-conic-gradient(rgb(var(--fort-hoop)) 0 1.6deg, transparent 1.6deg 6deg); -webkit-mask: radial-gradient(closest-side, transparent calc(100% - 7px), #000 calc(100% - 6px)); mask: radial-gradient(closest-side, transparent calc(100% - 7px), #000 calc(100% - 6px)); opacity: .6; animation: hm-spin 40s linear infinite; } .co-b-disc i:nth-child(3) { inset: 19px; background: conic-gradient(rgb(var(--fort-hoop)) 0 84deg, transparent 84deg 120deg, rgb(var(--fort-hoop)) 120deg 204deg, transparent 204deg 240deg, rgb(var(--fort-hoop)) 240deg 324deg, transparent 324deg); -webkit-mask: radial-gradient(closest-side, transparent calc(100% - 3px), #000 calc(100% - 2.4px)); mask: radial-gradient(closest-side, transparent calc(100% - 3px), #000 calc(100% - 2.4px)); animation: hm-spin 14s linear infinite reverse; } @keyframes hm-spin { to { rotate: 360deg; } }\n.co-b-list { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; margin: 18px 0 0; text-align: left; } .co-b-list div { padding: 9px 14px 10px; background: var(--fort-win2); box-shadow: inset 2px 0 0 var(--fort-fill); } .co-b-list dt { font-size: 12.5px; color: var(--fort-ink3); } .co-b-list dd { margin: 0; font: 600 15px/1.5 var(--fort-head); color: var(--fort-ink); }\n/* 手机横着：高度只有三四百。气泡收窄，贴在目标左边或右边；字多就在里面滚，按钮钉在底下，怎么都点得到。开头和收尾那页左边徽记、右边字 */\n@media (max-height: 480px) {\n  .co-bub { width: min(300px, calc(100vw - 24px)); max-height: calc(100dvh - 16px); display: grid; grid-template-rows: minmax(0, 1fr) auto; } .co-bub[hidden] { display: none; }\n  .co-bub .co-b-in { padding: 9px 16px 11px; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: none; } .co-b-hd b { font-size: 26px; line-height: 32px; } .co-b-hd h3 { font-size: 16.5px; line-height: 32px; } .co-b-bar { margin: 5px 0 9px; } .co-b-t { font-size: 14px; line-height: 1.65; } .co-bub .co-b-foot { padding: 6px 16px 7px; } .co-bub .co-b-ways { display: grid; grid-template-columns: 1fr 1fr; } .co-bub .co-b-way.main, .co-bub .co-b-way:only-child { grid-column: 1 / -1; }\n  .co-bub[data-mid] { width: min(580px, calc(100vw - 24px)); text-align: left; } .co-bub[data-mid] .co-b-in { display: grid; grid-template-columns: 96px minmax(0, 1fr); column-gap: 26px; padding: 20px 26px 16px; } .co-bub[data-mid] .co-b-in > * { grid-column: 2; } .co-bub[data-mid] .co-b-disc { grid-column: 1; grid-row: 1 / 7; align-self: center; width: 96px; height: 96px; margin: 0; } .co-bub[data-mid] h3 { margin-top: 0; font-size: 21px; } .co-bub[data-mid] .co-b-t { margin-top: 5px; font-size: 14.5px; } .co-bub[data-mid] .co-b-list { margin-top: 11px; } .co-bub[data-mid] .co-b-list div { padding: 5px 12px 6px; } .co-bub[data-mid] .co-b-foot { padding: 9px 26px 11px; }\n}\n";
+const $shared_fx=(()=>{const W = window, D = document; let runtimeDisposed = false; const COACH_CSS = "/* 引导：其余地方压暗，目标套上取景框，牵一根线到说明窗 */\n.co-spot { position: absolute; z-index: 20; inset: 0; background: repeating-linear-gradient(0deg, rgba(255, 255, 255, .022) 0 1px, transparent 1px 3px), rgba(4, 7, 10, .74); animation: hm-dim .3s ease-out; } :host(.light-ink) .co-spot { background: repeating-linear-gradient(0deg, rgba(255, 255, 255, .05) 0 1px, transparent 1px 3px), rgba(34, 44, 50, .56); }\n.co-ring { --a: linear-gradient(rgb(var(--fort-hoop)), rgb(var(--fort-hoop))); position: absolute; z-index: 21; pointer-events: none; box-shadow: 0 0 0 1px rgba(var(--fort-hoop), .30), 0 0 34px -4px rgba(var(--fort-hoop), .28); } .co-ring::before { content: \"\"; position: absolute; inset: -6px; background: var(--a) 0 0/18px 2px, var(--a) 0 0/2px 18px, var(--a) 100% 0/18px 2px, var(--a) 100% 0/2px 18px, var(--a) 0 100%/18px 2px, var(--a) 0 100%/2px 18px, var(--a) 100% 100%/18px 2px, var(--a) 100% 100%/2px 18px; background-repeat: no-repeat; } .co-ring::after { content: \"\"; position: absolute; left: 0; right: 0; top: 0; height: 100%; background: linear-gradient(180deg, transparent calc(100% - 46px), rgba(var(--fort-hoop), .16) calc(100% - 1px), rgba(var(--fort-hoop), .8) calc(100% - 1px)); clip-path: inset(0); animation: hm-sweep 3.4s cubic-bezier(.5, 0, .5, 1) infinite; }\n@keyframes hm-sweep { 0% { transform: translateY(-100%); opacity: 1; } 46% { transform: none; opacity: 1; } 58%, 100% { transform: none; opacity: 0; } } .co-ring.pop::before { animation: hm-lockon .5s cubic-bezier(.2, 1.3, .4, 1); } @keyframes hm-lockon { from { inset: -34px; opacity: 0; } } .co-ring { overflow: visible; } .co-ring::after { will-change: transform; }\n.lead { position: absolute; z-index: 21; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; opacity: 0; transition: opacity .2s; } .lead[data-on] { opacity: 1; } .lead path { fill: none; stroke: rgb(var(--fort-hoop)); stroke-width: 1.4; } .lead circle { fill: var(--fort-solid); stroke: rgb(var(--fort-hoop)); stroke-width: 1.6; }\n.co-tap { position: absolute; z-index: 21; left: 0; top: 0; width: 0; height: 0; pointer-events: none; } .co-tap::before, .co-tap::after { content: \"\"; position: absolute; left: -21px; top: -21px; width: 42px; height: 42px; border-radius: 50%; border: 2px solid #fff; animation: hm-tap 1.5s ease-out infinite; } .co-tap::after { animation-delay: .5s; } @keyframes hm-tap { from { opacity: .95; scale: .2; } to { opacity: 0; scale: 1.15; } }\n/* 说明窗：和系统菜单同一种烟色玻璃，左上是步骤编号，下面一排分段进度 */\n.co-bub { --glass: linear-gradient(180deg, rgba(var(--fort-hoop), .10), rgba(var(--fort-hoop), .02) 74px, transparent), rgba(16, 20, 24, .97); --a: linear-gradient(rgb(var(--fort-hoop)), rgb(var(--fort-hoop))); position: absolute; z-index: 22; left: 0; top: 0; width: min(372px, calc(100vw - 24px)); background: var(--glass); color: var(--fort-ink); box-shadow: inset 0 0 0 1px rgba(var(--fort-hoop), .34), 0 34px 80px -20px #000, 0 0 60px -20px rgba(var(--fort-hoop), .35); } :host(.light-ink) .co-bub { --glass: linear-gradient(180deg, rgba(var(--fort-hoop), .13), rgba(var(--fort-hoop), .02) 74px, transparent), rgba(252, 252, 251, .985); box-shadow: inset 0 0 0 1px rgba(var(--fort-hoop), .55), 0 34px 80px -24px rgba(30, 40, 46, .7); }\n.co-bub::after { content: \"\"; position: absolute; inset: -1px; pointer-events: none; background: var(--a) 0 0/14px 2px, var(--a) 0 0/2px 14px, var(--a) 100% 0/14px 2px, var(--a) 100% 0/2px 14px, var(--a) 0 100%/14px 2px, var(--a) 0 100%/2px 14px, var(--a) 100% 100%/14px 2px, var(--a) 100% 100%/2px 14px; background-repeat: no-repeat; }\n.co-b-in { padding: 17px 22px 16px; } .co-b-hd { display: flex; align-items: baseline; gap: 13px; padding-right: 26px; } .co-b-hd b { font: 300 32px/38px var(--fort-num); letter-spacing: -.01em; color: var(--fort-brass); font-variant-numeric: tabular-nums; } .co-b-hd h3 { font: 600 18px/38px var(--fort-head); letter-spacing: .05em; }\n.co-b-bar { display: flex; gap: 3px; margin: 9px 0 14px; } .co-b-bar i { flex: 1; height: 3px; background: var(--fort-edge); transition: background-color .3s; } .co-b-bar [data-ok] { background: var(--fort-fill); } .co-b-bar [data-now] { background: linear-gradient(90deg, var(--fort-fill) 50%, var(--fort-edge) 0); animation: hm-now 1.2s ease-in-out infinite; } @keyframes hm-now { 50% { opacity: .45; } }\n.co-b-t { font-size: 14.5px; line-height: 1.75; color: var(--fort-ink2); }\n.co-b-task { position: relative; display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 12px; align-items: start; margin-top: 15px; padding: 11px 14px; overflow: hidden; font: 560 14.5px/1.55 var(--fort-head); background: rgba(var(--fort-hoop), .11); box-shadow: inset 2px 0 0 var(--fort-fill); transition: background-color .3s, box-shadow .3s; } .co-b-task i { position: relative; width: 16px; height: 16px; margin-top: 3px; box-shadow: inset 0 0 0 1.5px var(--fort-fill); } .co-b-task i::before { content: \"\"; position: absolute; inset: 4.5px; background: var(--fort-fill); animation: hm-now 1.2s ease-in-out infinite; }\n.co-b-task[data-ok] { background: rgba(127, 211, 221, .12); box-shadow: inset 2px 0 0 var(--fort-teal); } .co-b-task[data-ok] i { box-shadow: none; background: var(--fort-teal); } .co-b-task[data-ok] i::before { inset: 2px 5px 5px; width: 5px; height: 9px; background: none; border: solid var(--fort-solid); border-width: 0 2px 2px 0; rotate: 42deg; animation: none; } .co-bub[data-won] .co-b-task::after { content: \"\"; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 30%, rgba(127, 211, 221, .5) 50%, transparent 70%); animation: hm-wipe .7s ease-out both; } @keyframes hm-wipe { from { transform: translateX(-100%); } to { transform: translateX(100%); } }\n.co-b-ways { display: grid; gap: 5px; margin-top: 12px; } .co-b-way { min-height: 40px; padding: 0 14px; font: 560 14px/1 var(--fort-head); background: linear-gradient(var(--fort-fill), var(--fort-fill)) 0 0/0% 100% no-repeat, var(--fort-win2); box-shadow: inset 0 0 0 1px var(--fort-edge); transition: background-size .28s var(--fort-ease), color .1s; } .co-b-way.main { background: var(--fort-fill); color: var(--fort-on-fill); box-shadow: none; } @media (hover: hover) { .co-b-way:hover { background-size: 100% 100%, auto; color: var(--fort-on-fill); } .co-b-way.main:hover { background: var(--fort-fill2); } }\n.co-b-foot { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 10px 22px 12px; border-top: 1px solid var(--fort-edge2); background: var(--fort-win2); } .co-bub:not([data-mid]) .co-b-b { margin-inline: -12px; } .co-b-b { min-height: 38px; padding: 0 12px; font: 500 14px/1 var(--fort-head); color: var(--fort-ink2); } .co-b-b:hover { color: var(--fort-brass); } .co-b-go { min-height: 40px; min-width: 104px; padding: 0 20px; font: 620 14.5px/1 var(--fort-head); color: var(--fort-on-fill); background: var(--fort-fill); transition: background-color .16s; } .co-b-go:hover { background: var(--fort-fill2); } .co-bub[data-won] .co-b-go { animation: hm-call 1.5s ease-in-out .5s infinite; } @keyframes hm-call { 50% { box-shadow: 0 0 0 6px rgba(var(--fort-hoop), .20); } }\n.co-b-x { position: absolute; right: 13px; top: 20px; width: 30px; min-height: 30px; color: var(--fort-ink3); } .co-b-x::before, .co-b-x::after { content: \"\"; position: absolute; left: 50%; top: 50%; width: 13px; height: 1.6px; margin: -1px 0 0 -6.5px; background: currentColor; rotate: 45deg; } .co-b-x::after { rotate: -45deg; } .co-b-x:hover { color: var(--fort-brass); }\n/* 开场和收尾：正中一扇，顶上是缩小的投影盘 */\n.co-bub[data-mid] { width: min(500px, calc(100vw - 24px)); text-align: center; } .co-bub[data-mid] .co-b-in { padding: 30px 38px 22px; } .co-bub[data-mid] h3 { margin-top: 16px; font: 600 24px/1.4 var(--fort-head); letter-spacing: .08em; } .co-bub[data-mid] .co-b-t { margin-top: 8px; font-size: 15px; } .co-bub[data-mid] .co-b-foot { justify-content: center; gap: 12px; padding: 14px 24px 18px; } .co-bub[data-mid] :is(.co-b-b, .co-b-go) { min-width: 132px; min-height: 44px; font-size: 15px; } .co-bub[data-mid] .co-b-b { box-shadow: inset 0 0 0 1px var(--fort-edge); }\n.co-b-disc { position: relative; width: 104px; height: 104px; margin: 0 auto; display: grid; place-items: center; color: var(--fort-brass); } .co-b-disc .glyph { width: 34px; height: 34px; } .co-b-disc i { position: absolute; border-radius: 50%; } .co-b-disc i:nth-child(1) { inset: 0; box-shadow: inset 0 0 0 1.4px var(--fort-fill); } .co-b-disc i:nth-child(2) { inset: 7px; background: repeating-conic-gradient(rgb(var(--fort-hoop)) 0 1.6deg, transparent 1.6deg 6deg); -webkit-mask: radial-gradient(closest-side, transparent calc(100% - 7px), #000 calc(100% - 6px)); mask: radial-gradient(closest-side, transparent calc(100% - 7px), #000 calc(100% - 6px)); opacity: .6; animation: hm-spin 40s linear infinite; } .co-b-disc i:nth-child(3) { inset: 19px; background: conic-gradient(rgb(var(--fort-hoop)) 0 84deg, transparent 84deg 120deg, rgb(var(--fort-hoop)) 120deg 204deg, transparent 204deg 240deg, rgb(var(--fort-hoop)) 240deg 324deg, transparent 324deg); -webkit-mask: radial-gradient(closest-side, transparent calc(100% - 3px), #000 calc(100% - 2.4px)); mask: radial-gradient(closest-side, transparent calc(100% - 3px), #000 calc(100% - 2.4px)); animation: hm-spin 14s linear infinite reverse; } @keyframes hm-spin { to { rotate: 360deg; } }\n.co-b-list { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; margin: 18px 0 0; text-align: left; } .co-b-list div { padding: 9px 14px 10px; background: var(--fort-win2); box-shadow: inset 2px 0 0 var(--fort-fill); } .co-b-list dt { font-size: 12.5px; color: var(--fort-ink3); } .co-b-list dd { margin: 0; font: 600 15px/1.5 var(--fort-head); color: var(--fort-ink); }\n/* 手机横着：高度只有三四百。气泡收窄，贴在目标左边或右边；字多就在里面滚，按钮钉在底下，怎么都点得到。开头和收尾那页左边徽记、右边字 */\n@media (min-width: 561px) and (max-height: 480px) {\n  .co-bub { width: min(300px, calc(100vw - 24px)); max-height: calc(100dvh - 16px); display: grid; grid-template-rows: minmax(0, 1fr) auto; } .co-bub[hidden] { display: none; }\n  .co-bub .co-b-in { padding: 9px 16px 11px; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: none; } .co-b-hd b { font-size: 26px; line-height: 32px; } .co-b-hd h3 { font-size: 16.5px; line-height: 32px; } .co-b-bar { margin: 5px 0 9px; } .co-b-t { font-size: 14px; line-height: 1.65; } .co-bub .co-b-foot { padding: 6px 16px 7px; } .co-bub .co-b-ways { display: grid; grid-template-columns: 1fr 1fr; } .co-bub .co-b-way.main, .co-bub .co-b-way:only-child { grid-column: 1 / -1; }\n  .co-bub[data-mid] { width: min(580px, calc(100vw - 24px)); text-align: left; } .co-bub[data-mid] .co-b-in { display: grid; grid-template-columns: 96px minmax(0, 1fr); column-gap: 26px; padding: 20px 26px 16px; } .co-bub[data-mid] .co-b-in > * { grid-column: 2; } .co-bub[data-mid] .co-b-disc { grid-column: 1; grid-row: 1 / 7; align-self: center; width: 96px; height: 96px; margin: 0; } .co-bub[data-mid] h3 { margin-top: 0; font-size: 21px; } .co-bub[data-mid] .co-b-t { margin-top: 5px; font-size: 14.5px; } .co-bub[data-mid] .co-b-list { margin-top: 11px; } .co-bub[data-mid] .co-b-list div { padding: 5px 12px 6px; } .co-bub[data-mid] .co-b-foot { padding: 9px 26px 11px; }\n}\n";
 // ── 画面线程 ──
 // 开窗的晶片、关窗的碎片、光屑、全息像，都在后台线程里画。酒馆读存档、排版的时候主线程会被占住，画在这里照样一帧不落。
 // heminiStageCore 的源码会原样送进后台线程，里面除了 heminiLean，不能用到外面的任何东西；开不了后台线程的浏览器，就在页面里直接跑它。
@@ -1116,7 +1120,7 @@ const heminiPick = (() => {
   }
   // 我们自己窗里的颜色
   const tint = () => ({ bg: 'var(--pop)', ink2: 'var(--ink2)', ink3: 'var(--ink3)', fill: 'var(--fill)', on: 'var(--on-fill)', brass: 'var(--brass)', edge: 'var(--edge)', drop: 'var(--drop)' });
-  return { watch, shut, tint, get open() { return !!live; }, styled };
+  return { watch, show, shut, tint, get open() { return !!live; }, styled };
 })();
 // ── 气泡引导 ── 圈住界面上的一处，讲一两句，带着做一个小动作，做完肯定一句，再往下走。
 // 设置面板自己的引导步骤多、还要改设置，单独写在 panel-guide.js；聊天底栏和创意工坊用这一份，外观是同一套（coach.css）。酒馆拓展包第一次使用的小教程也用它。
@@ -1329,7 +1333,7 @@ function mountMenu(bin, opts, ui) {
   }
   // 酒馆换面板时会先关旧的、过一会儿才开新的。中间这一小段不算关窗
   let switching = 0;
-  let last = null, extra = 0, poked = false; const born = performance.now(); bin.on(holder, 'pointerdown', () => { poked = true; }, { capture: true, passive: true });
+  let last = null, extra = 0, poked = false; const born = performance.now(); bin.on(holder, 'pointerdown', () => { poked = true; }, { capture: true, passive: true }); bin.on(window, 'tt-drawer-bar-activate', () => { poked = true; }, { capture: true });      // 后一句：新版 iOS 上的 TauriTavern 把顶栏画成系统按钮，点它时发的是这个事件
   // 点图标的那一刻光先走出去，窗随后接上：酒馆换面板、浏览器排版都要花时间，不让人干等
   bin.on(holder, 'click', e => { const c = !cur && wide() && cells.find(c => c.toggle.contains(e.target)), tap = c && tapNow(600); if (tap && !isOpen(c) && !docked(c)) form.spark({ from: tap, ...tone() }); }, { capture: true }); bin.on(document, 'keydown', () => { poked = true; }, { capture: true, passive: true }); bin.add(() => clearTimeout(extra));
   function look() {
@@ -1404,9 +1408,14 @@ function mountChat(bin, opts, ui) {
   const short = f => { const m = f.match(/(\d{4})-(\d{1,2})-(\d{1,2})[@ T]?\s*(\d{1,2})h?[:.\s]*(\d{1,2})?/); return m ? `${+m[2]}月${+m[3]}日 ${m[4].padStart(2, '0')}:${(m[5] || '00').padStart(2, '0')}` : f; };
   function draw() {
     const g = game() || { name: '临时聊天', file: '', src: '', floors: (ctx().chat || []).length }, home = !!chat.querySelector(':scope>.welcomePanel'); mark('home', home); mark('chat', !home); if (home) return;
-    const end = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 140; ui.world?.look(g.src); if (end) chat.scrollTop = chat.scrollHeight;
+    // 页面里只留眼前十来层的时候，一滚动楼层就换一批，每换一批都会走到这里：再去贴底，慢慢往上翻的人会被一次次拽回去。那种时候客户端自己会跟住最底
+    const end = chat.dataset.ttChatSurface !== 'bounded' && chat.scrollHeight - chat.scrollTop - chat.clientHeight < 140; ui.world?.look(g.src); if (end) chat.scrollTop = chat.scrollHeight;
   }
-  const down = document.createElement('button'); down.type = 'button'; down.id = 'fort-down'; down.setAttribute('aria-label', '回到最新一楼'); down.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 5.6 8 10.6 13 5.6"/></svg>'; document.getElementById('form_sheld')?.append(bin.node(down)); bin.on(down, 'click', () => { chat.scrollTo({ top: chat.scrollHeight, behavior: calm() ? 'instant' : 'smooth' }); });
+  const down = document.createElement('button'); down.type = 'button'; down.id = 'fort-down'; down.setAttribute('aria-label', '回到最新一楼'); down.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 5.6 8 10.6 13 5.6"/></svg>'; document.getElementById('form_sheld')?.append(bin.node(down)); bin.on(down, 'click', () => {
+    // 页面里只留眼前十来层的时候（见 hud.js 的 few），一路滚过去楼层边换边量，高度一变慢滚就断在半路：直接到底，量完了再对两次
+    if (chat.dataset.ttChatSurface === 'bounded') { for (const t of [0, 80, 260]) setTimeout(() => { chat.scrollTop = chat.scrollHeight; }, t); return; }
+    chat.scrollTo({ top: chat.scrollHeight, behavior: calm() ? 'instant' : 'smooth' });
+  });
   let look = 0; bin.on(chat, 'scroll', () => { if (!look) look = requestAnimationFrame(() => { look = 0; down.classList.toggle('on', !marked('start') && chat.scrollHeight - chat.scrollTop - chat.clientHeight > chat.clientHeight * .9); }); }, { passive: true });
   // “…”：酒馆会把一排图标展开在抬头里。这里把那一排搬到最上层，变成一张竖着的菜单，每行写上名字
   const label = b => { for (const m of b.children) if (!m.dataset.label) m.dataset.label = (m.getAttribute('title') || m.getAttribute('data-fort-title') || '').trim(); };
@@ -1426,7 +1435,7 @@ function mountChat(bin, opts, ui) {
   bin.observe(new MutationObserver(list => {
     later(); if (performance.now() < quiet || marked('home')) return; const add = list.flatMap(m => [...m.addedNodes]).filter(n => n.classList?.contains('mes') && n === chat.lastElementChild); if (add.length !== 1) return; const m = add[0]; m.classList.add('fort-new'); setTimeout(() => m.classList.remove('fort-new'), 900);
   }), [chat, { childList: true }]);
-  const { eventSource: es, eventTypes: ev } = ctx(), on = (name, fn) => { if (!name) return; es.on(name, fn); bin.add(() => es.removeListener(name, fn)); };
+  const { eventTypes: ev } = ctx(), on = (name, fn) => bin.hear(name, fn);
   // 打开一份存档以后，卡片自己的界面、图片还会陆续长出来，把最新那一句顶到看不见的地方。头几秒替玩家守在最底；他一滚、一点、一按翻页键就松手
   let hold = null; const HANDS = ['wheel', 'touchmove', 'pointerdown', 'keydown'], hug = () => {
     hold?.(); const end = performance.now() + 9000, eye = new ResizeObserver(() => { if (performance.now() > end) return hold?.(); if (chat.scrollHeight - chat.scrollTop - chat.clientHeight > 2) chat.scrollTop = chat.scrollHeight; });
@@ -1436,7 +1445,7 @@ function mountChat(bin, opts, ui) {
   on(ev.CHAT_CHANGED, () => { hush(); draw(); chat.scrollTop = chat.scrollHeight; later(); if (ctx().getCurrentChatId?.() != null) hug(); }); on(ev.MESSAGE_DELETED, later); on(ev.CHARACTER_RENAMED, later); on(ev.GROUP_UPDATED, later);
   const talk = v => mark('talking', v); on(ev.GENERATION_STARTED, (type, o, dry) => { if (!dry) talk(true); }); on(ev.GENERATION_ENDED, () => talk(false)); on(ev.GENERATION_STOPPED, () => talk(false));
   bin.add(() => { mark('home', false); mark('chat', false); mark('talking', false); }); draw();
-  return { game, draw, short };
+  return { game, draw, short, hug };
 }
 
 return{mountChat};})();
@@ -1563,7 +1572,9 @@ function mountHud(bin, opts, ui) {
 
   // ── 剧情 ── 只列已经载入的楼层，字取自屏幕上真正显示的那一段
   const line = m => { const t = m.querySelector('.mes_text'), key = (t?.textContent.length || 0) + m.getAttribute('swipeid'); const old = seen.get(m); if (old?.key === key) return old.text; let s = ''; for (const p of t?.querySelectorAll('p,li,h1,h2,h3,blockquote') || []) { if (p.closest('pre,details:not([open]),table,style')) continue; const who = p.querySelector('.custom-hm-name')?.textContent.trim() || ''; s = p.textContent.trim(); if (who && s.startsWith(who)) s = who + '：' + s.slice(who.length).trim(); if (s.length > 1) break; } if (!s) s = (t?.textContent || '').trim(); s = s.replace(/\s+/g, ' ').slice(0, 60); seen.set(m, { key, text: s }); return s; };
-  const flag = m => { const x = ctx().chat?.[+m.getAttribute('mesid')]?.extra, n = x?.branches?.length; return x?.bookmark_link ? '<u title="已建检查点"></u>' : n ? `<u class="way" title="有 ${n} 条分支"></u>` : ''; };
+  const flag = i => { const x = ctx().chat?.[i]?.extra, n = x?.branches?.length; return x?.bookmark_link ? '<u title="已建检查点"></u>' : n ? `<u class="way" title="有 ${n} 条分支"></u>` : ''; };
+  // 有的客户端能只把眼前这十来层留在页面里，往哪边翻都会换一批（TauriTavern 的“聊天虚拟化”）。这时别指望楼层一直在，也不能请它“多载入一些”
+  const few = () => !!main?.isBoundedChatSurfaceView?.(), mes = id => chat.querySelector(`:scope>.mes[mesid="${id}"]`), mounted = () => [...chat.querySelectorAll(':scope>.mes[mesid]')];
   // 没载入页面的老楼层，就从存档原文里取一句：去掉思维链、标签和记号
   const raw = new WeakMap(), plain = m => { if (raw.has(m)) return raw.get(m); const t = prose(m.mes).slice(0, 60); raw.set(m, t); return t; };
   let lock = -1, aim = 0, rest = -1, whose = null, had = 0; const free = () => { lock = rest = -1; clearTimeout(aim); }; bin.add(() => clearTimeout(aim));
@@ -1572,9 +1583,9 @@ function mountHud(bin, opts, ui) {
   const tower = mountTower(bin, log.querySelector('.tower'), { day: opts.day, jump: f => jump(f.id), probe: f => { const b = f && row(f.id); items.querySelector('.peek')?.classList.remove('peek'); if (b) { b.classList.add('peek'); list.scrollTop = mid(b) - list.clientHeight / 2; } else if (!f && at >= 0) face(true); }, aim: id => { const b = row(id); if (!b) return null; const y = mid(b) - list.scrollTop; return y > 4 && y < list.clientHeight - 4 ? y : null; } });
   bin.on(list, 'scroll', () => tower.draw(), { passive: true });
   function drawLog() {
-    if (marked('home')) return; const all = ctx().chat || [], live = new Map([...chat.querySelectorAll(':scope>.mes[mesid]')].map(m => [+m.getAttribute('mesid'), m])), first = live.size ? Math.min(...live.keys()) : 0; rows = [...live.values()]; const same = whose === (ctx().chatId ?? ''); if (!same || all.length !== had) free(); had = all.length; count.textContent = had + ' 层'; whose = ctx().chatId ?? ''; const g = ui.chat.game(); head.textContent = g?.name || '剧情'; head.title = g?.file ? '存档：' + g.file : '';      // 抬头写正在玩的这张卡，指着它能看见是哪份存档
+    if (marked('home') || bin.over) return; const all = ctx().chat || [], live = new Map(mounted().map(m => [+m.getAttribute('mesid'), m])), first = live.size ? Math.min(...live.keys()) : 0; rows = [...live.values()]; const same = whose === (ctx().chatId ?? ''); if (!same || all.length !== had) free(); had = all.length; count.textContent = had + ' 层'; whose = ctx().chatId ?? ''; const g = ui.chat.game(); head.textContent = g?.name || '剧情'; head.title = g?.file ? '存档：' + g.file : '';      // 抬头写正在玩的这张卡，指着它能看见是哪份存档
     // 列表最多列三百层，再早的在塔上点
-    const from = Math.max(0, Math.min(first, all.length - 300)); items.innerHTML = all.slice(from).map((m, k) => { const i = from + k, e = live.get(i); return `<button type="button" role="listitem" class="floor${m.is_user ? ' me' : ''}${m.is_system ? ' off' : ''}" data-i="${i}"><i>${i}</i><b>${esc(m.name || '')}</b><span>${esc(e ? line(e) : plain(m)) || '（无文字内容）'}</span>${e ? flag(e) : ''}</button>`; }).join(''); at = -1;
+    const from = Math.max(0, Math.min(first, all.length - 300)); items.innerHTML = all.slice(from).map((m, k) => { const i = from + k, e = live.get(i); return `<button type="button" role="listitem" class="floor${m.is_user ? ' me' : ''}${m.is_system ? ' off' : ''}" data-i="${i}"><i>${i}</i><b>${esc(m.name || '')}</b><span>${esc(e ? line(e) : plain(m)) || '（无文字内容）'}</span>${e || few() ? flag(i) : ''}</button>`; }).join(''); at = -1;
     tower.set(all.map((m, i) => ({ id: i, me: !!m.is_user, off: !!m.is_system, len: String(m.mes || '').length, name: m.name || '', mark: !!m.extra?.bookmark_link, way: !!m.extra?.branches?.length })), same); spy(!same);
   }
   // 列表里亮着的那一行
@@ -1582,6 +1593,7 @@ function mountHud(bin, opts, ui) {
   // 读到哪一层的哪个位置，塔就转到哪儿，列表也亮到哪一行
   function spy(quick) {
     if (lock >= 0 && rest >= 0 && Math.abs(chat.scrollTop - rest) > 6) free();   // 到了之后又往别处滚了：来了新的一层，或者自己翻走了
+    if (few()) rows = mounted();
     if (!rows.length) { slide.style.opacity = 0; at = -1; return; }      /* 空存档一层都没有，那道高亮也别留着 */ let id, part = 0; if (lock >= 0) id = lock; else { const last = +rows.at(-1).getAttribute('mesid'), box = chat.getBoundingClientRect(), mark = box.top + Math.min(130, chat.clientHeight * .22); if (chat.scrollHeight - chat.scrollTop - chat.clientHeight < 8) id = last; else { let lo = 0, hi = rows.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (rows[m].getBoundingClientRect().top <= mark) lo = m; else hi = m - 1; } const r = rows[lo].getBoundingClientRect(); part = r.height ? Math.max(0, Math.min(1, (mark - r.top) / r.height) - .5) * .9 : 0; id = +rows[lo].getAttribute('mesid'); } }
     tower.read(id + part, quick); if (id !== at) { at = id; if (!tower.hot) face(quick); }
   }
@@ -1589,9 +1601,9 @@ function mountHud(bin, opts, ui) {
   const gap = m => m.getBoundingClientRect().top - chat.getBoundingClientRect().top - 4;
   async function jump(id) {
     free(); lock = at = id; tower.read(id); face(true);
-    let m = chat.querySelector(`:scope>.mes[mesid="${id}"]`); if (!m) { const first = +chat.querySelector(':scope>.mes[mesid]')?.getAttribute('mesid'); if (!(first > id) || !main?.showMoreMessages) return; await main.showMoreMessages(first - id + 4); await new Promise(r => setTimeout(r, 60)); m = chat.querySelector(`:scope>.mes[mesid="${id}"]`); if (!m) return; rows = [...chat.querySelectorAll(':scope>.mes[mesid]')]; if (lock !== id) return; }
-    const far = Math.abs(gap(m)) > chat.clientHeight * 3; chat.scrollTo({ top: chat.scrollTop + gap(m), behavior: far || calm() ? 'instant' : 'smooth' }); m.classList.remove('fort-hit'); void m.offsetWidth; m.classList.add('fort-hit'); setTimeout(() => m.classList.remove('fort-hit'), 1700);
-    clearTimeout(aim); let n = 0; const settle = () => { if (!m.isConnected || lock !== id) return; if (Math.abs(gap(m)) > 5 && chat.scrollHeight - chat.scrollTop - chat.clientHeight > 5) chat.scrollTo({ top: chat.scrollTop + gap(m), behavior: 'instant' }); if (++n < 4) aim = setTimeout(settle, 220); else rest = chat.scrollTop; }; aim = setTimeout(settle, far ? 80 : 620);
+    let m = mes(id); const there = !!m; if (!m && few()) { try { m = main.jumpBoundedChatSurfaceToMessage(id); } catch (e) { console.warn('[浮城主题] 这会儿跳不过去', e.message); } if (!m) { free(); return spy(true); } rows = mounted(); } else if (!m) { const first = +chat.querySelector(':scope>.mes[mesid]')?.getAttribute('mesid'); if (!(first > id) || !main?.showMoreMessages) return; await main.showMoreMessages(first - id + 4); await new Promise(r => setTimeout(r, 60)); m = mes(id); if (!m) return; rows = mounted(); if (lock !== id) return; }
+    const far = !there && few() || Math.abs(gap(m)) > chat.clientHeight * 3; chat.scrollTo({ top: chat.scrollTop + gap(m), behavior: far || calm() ? 'instant' : 'smooth' }); m.classList.remove('fort-hit'); void m.offsetWidth; m.classList.add('fort-hit'); setTimeout(() => m.classList.remove('fort-hit'), 1700);
+    clearTimeout(aim); let n = 0; const settle = () => { if (lock !== id) return; if (!m.isConnected) { if (!few()) return; m = mes(id); if (!m) { rest = chat.scrollTop; return; } } if (Math.abs(gap(m)) > 5 && (few() && gap(m) < 0 || chat.scrollHeight - chat.scrollTop - chat.clientHeight > 5)) chat.scrollTo({ top: chat.scrollTop + gap(m), behavior: 'instant' }); if (++n < 4) aim = setTimeout(settle, 220); else rest = chat.scrollTop; }; aim = setTimeout(settle, far ? 80 : 620);
   }
   for (const t of ['wheel', 'touchmove', 'pointerdown', 'keydown']) bin.on(chat, t, free, { passive: true });
   let tick = 0; bin.on(chat, 'scroll', () => { if (!tick) tick = requestAnimationFrame(() => { tick = 0; if (log.offsetWidth && (!marked('phone') || marked('face') || marked('turning'))) spy(); }); }, { passive: true });
@@ -1614,10 +1626,10 @@ function mountHud(bin, opts, ui) {
     const span = last?.gen_started && last?.gen_finished ? (new Date(last.gen_finished) - new Date(last.gen_started)) / 1000 : 0, model = last?.extra?.model || (oai ? c.getChatCompletionModel?.() : c.onlineStatus) || '';
     runs.innerHTML = [['名称', model], ['用时', span > 0 && span < 3600 ? span.toFixed(1) + ' 秒' : ''], ['字数', last?.mes ? last.mes.length.toLocaleString('en-US') : '']].filter(x => x[1]).map(([a, b]) => `<dt>${a}</dt><dd title="${esc(b)}">${esc(b)}</dd>`).join('') || '<dt>尚无回复</dt>';
   }
-  const { eventSource: es, eventTypes: ev } = ctx(), on = (name, fn) => { if (!name) return; es.on(name, fn); bin.add(() => es.removeListener(name, fn)); };
+  const { eventTypes: ev } = ctx(), on = (name, fn) => bin.hear(name, fn);
   // 以酒馆自己的“正在生成”记号为准：斜杠命令、没连模型时也会报“开始”，却没有“结束”
   const writing = () => tower.talk(document.body.dataset.generating === 'true'); bin.observe(new MutationObserver(writing), [document.body, { attributes: true, attributeFilter: ['data-generating'] }]); writing();
-  let soon = 0; const later = (ms = 90) => { clearTimeout(soon); soon = setTimeout(() => { drawLog(); drawNow(); }, ms); }; bin.add(() => { clearTimeout(soon); cancelAnimationFrame(tick); });
+  let soon = 0; const later = (ms = 90) => { clearTimeout(soon); if (bin.over) return; soon = setTimeout(() => { drawLog(); drawNow(); }, ms); }; bin.add(() => { clearTimeout(soon); cancelAnimationFrame(tick); });
   on(ev.CHAT_CHANGED, () => { state.used = 0; state.lore = null; state.sent = false; state.parts = null; later(160); }); for (const k of ['MESSAGE_RECEIVED', 'MESSAGE_SENT', 'MESSAGE_DELETED', 'MESSAGE_EDITED', 'MESSAGE_SWIPED', 'MESSAGE_UPDATED', 'GENERATION_ENDED', 'MORE_MESSAGES_LOADED', 'CHARACTER_MESSAGE_RENDERED', 'USER_MESSAGE_RENDERED', 'CHATCOMPLETION_MODEL_CHANGED']) on(ev[k], () => later());
   { const n = document.getElementById('extension_floating_prompt'); if (n) bin.on(n, 'input', () => later(400)); }
   let round = []; on(ev.GENERATION_STARTED, (t, o, dry) => { if (!dry) round = []; });
@@ -1626,7 +1638,9 @@ function mountHud(bin, opts, ui) {
   const KIND = id => id === 'chatHistory' ? 0 : /^worldInfo/.test(id) ? 1 : /^(char|persona|scenario|dialogueExamples|groupNudge)/.test(id) ? 2 : 3;
   function split() { const c = oaiMod?.promptManager?.tokenHandler?.getCounts?.(); if (!c) return null; const v = [0, 0, 0, 0]; for (const [id, n] of Object.entries(c)) if (n > 0 && !['start_chat', 'bias', 'nudge'].includes(id)) v[KIND(id)] += n; return [['剧情', v[0], 0], ['世界书', v[1], 1], ['角色与人设', v[2], 2], ['预设', v[3], 3]]; }
   on(ev.GENERATE_AFTER_DATA, async (data, dry) => { if (dry && state.sent) return; if (!dry) { state.sent = true; state.lore = round; } try { state.cap = main?.getMaxContextTokens?.() || 0; if (ctx().mainApi === 'openai') { state.used = oaiMod?.promptManager?.tokenUsage || 0; state.parts = split(); } else if (typeof data?.prompt === 'string') { const at = ctx().chatId, n = await ctx().getTokenCountAsync(data.prompt); if (ctx().chatId !== at) return; state.used = n; } } catch { state.used = 0; } later(); });
-  bin.observe(new MutationObserver(() => later(200)), [chat, { childList: true }]); bin.observe(new MutationObserver(() => later(60)), [chat, { subtree: true, attributes: true, attributeFilter: ['is_system'] }]);
+  // 只是翻到别处、换了一批楼层进来，剧情本身没变：列表里已经有的就不重画
+  const same = () => few() && whose === (ctx().chatId ?? '') && had === (ctx().chat || []).length && mounted().every(m => row(m.getAttribute('mesid')));
+  bin.observe(new MutationObserver(() => { if (!same()) later(200); }), [chat, { childList: true }]); bin.observe(new MutationObserver(() => later(60)), [chat, { subtree: true, attributes: true, attributeFilter: ['is_system'] }]);
   // 聊天放得很宽、旁边只剩一条缝时，两扇窗收起来
   const sheld = document.getElementById('sheld'), room = () => mark('tight', sheld.getBoundingClientRect().left < 252); if (sheld) { bin.observe(new ResizeObserver(room), [sheld]); bin.on(window, 'resize', room); room(); bin.add(() => mark('tight', false)); }
   lean(bin, [[log.querySelector('.fort-win'), 7], [now.querySelector('.fort-win'), -7]], () => { return marked('chat') && !marked('menu') && !marked('nohud') && innerWidth > 1199 && innerHeight > 619; });
@@ -1689,10 +1703,10 @@ function mountPhone(bin, opts, ui) {
   bin.observe(new MutationObserver(rest), [document.documentElement, { attributes: true, attributeFilter: ['phone', 'chat', 'menu', 'start', 'hold', 'arrive', 'face', 'over', 'diving'].map(k => 'data-fort-' + k) }]); rest(); bin.add(() => { clearTimeout(nap); ui.world?.rest?.(false); });
 
   // 酒馆每打开一份存档都会把光标放进输入框，手机上键盘就自己弹出来，挡掉半屏。刚进来的这几秒，不是玩家自己点的就收回去
-  { const c = SillyTavern.getContext(), n = c.eventTypes.CHAT_CHANGED; let since = -1e9, tapped = -1e9; const drop = () => { const a = document.activeElement; if (onPhone() && a?.id === 'send_textarea' && performance.now() - since < 3500 && performance.now() - tapped > 1500) a.blur(); }, came = () => { since = performance.now(); drop(); }; c.eventSource.on(n, came); bin.add(() => c.eventSource.removeListener(n, came)); bin.on(document, 'pointerdown', e => { if (e.target.closest?.('#send_form')) tapped = performance.now(); }, { capture: true, passive: true }); bin.on(document, 'focusin', () => queueMicrotask(drop)); }
+  { const c = SillyTavern.getContext(), n = c.eventTypes.CHAT_CHANGED; let since = -1e9, tapped = -1e9; const drop = () => { const a = document.activeElement; if (onPhone() && a?.id === 'send_textarea' && performance.now() - since < 3500 && performance.now() - tapped > 1500) a.blur(); }, came = () => { since = performance.now(); drop(); }; bin.hear(n, came); bin.on(document, 'pointerdown', e => { if (e.target.closest?.('#send_form')) tapped = performance.now(); }, { capture: true, passive: true }); bin.on(document, 'focusin', () => queueMicrotask(drop)); }
   // ── 看不见的楼层不画 ── 聊天一长，哪怕只动一枚图标，浏览器每一帧都要把上百层楼的画面理一遍。排过版、记住了高度的楼层，离开屏幕就跳过。
   // 高度是真量出来的，不是估的，所以滚动条不会跳。转屏以后宽度变了，要重新量一遍；最后一层还在变，不算在内
-  { const chat = document.getElementById('chat'); let late = 0; const keep = () => { clearTimeout(late); late = setTimeout(() => { if (!onPhone() || marked('turning')) return keep(); for (const m of chat.querySelectorAll(':scope>.mes:not([data-fort-kept])')) if (m.offsetHeight) m.setAttribute('data-fort-kept', ''); }, 1500); }, drop = () => { for (const m of chat.querySelectorAll(':scope>[data-fort-kept]')) m.removeAttribute('data-fort-kept'); keep(); };
+  { const chat = document.getElementById('chat'); let late = 0; const keep = () => { clearTimeout(late); late = setTimeout(() => { if (!onPhone() || marked('turning')) return keep(); if (chat.dataset.ttChatSurface === 'bounded') return; for (const m of chat.querySelectorAll(':scope>.mes:not([data-fort-kept])')) if (m.offsetHeight) m.setAttribute('data-fort-kept', ''); }, 1500); }, drop = () => { for (const m of chat.querySelectorAll(':scope>[data-fort-kept]')) m.removeAttribute('data-fort-kept'); keep(); };
     if (chat && CSS.supports('content-visibility', 'auto')) { bin.observe(new MutationObserver(l => { if (l.some(m => m.addedNodes.length)) keep(); }), [chat, { childList: true }]); turns.add(drop); keep(); let w = innerWidth; bin.on(window, 'resize', () => { if (innerWidth !== w) { w = innerWidth; drop(); } }); bin.add(() => { clearTimeout(late); for (const m of chat.querySelectorAll('[data-fort-kept]')) m.removeAttribute('data-fort-kept'); }); } }
   // 转屏以后每层楼的高度都变了，原来读到哪儿就对不上了。停下来时记住顶上是哪一层、读到它的几成，转完放回去；本来就在最底下的，还在最底下
   { const chat = document.getElementById('chat'); let seat = null, late = 0, lock = 0; const list = () => chat.querySelectorAll(':scope>.mes'), note = () => { if (!onPhone() || performance.now() < lock) return; const box = chat.getBoundingClientRect(), end = chat.scrollHeight - chat.clientHeight - chat.scrollTop < 40; let a = 0, l = list(), b = l.length - 1; while (a < b) { const m = a + b >> 1; if (l[m].getBoundingClientRect().bottom > box.top + 60) b = m; else a = m + 1; } const e = l[a], r = e?.getBoundingClientRect(); seat = e ? { end, id: e.getAttribute('mesid'), at: (box.top + 60 - r.top) / Math.max(1, r.height) } : null; };
@@ -1754,12 +1768,12 @@ function mountLibrary(bin, opts, ui) {
 
   // ── 进入一局 ──
   // 一点下去菜单就碎开，不等存档读完：不然酒馆会先闪一下这张卡的编辑页。正在生成时酒馆不让换卡，那就别动
-  const leap = () => { if (!entering || document.body.dataset.generating === 'true') return; setTimeout(() => { if (ui.menu.page?.el.id !== 'rightNavHolder') return; if (live()) { sound.play('warp'); ui.arrive?.hold(W.fly(1.45, { hold: true })); } else ui.arrive?.hold(); ui.menu.shut(); }, 0); };
+  const leap = () => { if (!entering || document.body.dataset.generating === 'true') return; setTimeout(() => { if (ui.menu?.page?.el.id !== 'rightNavHolder') return; if (live()) { sound.play('warp'); ui.arrive?.hold(W.fly(1.45, { hold: true })); } else ui.arrive?.hold(); ui.menu.shut(); }, 0); };
   let entering = 0, want = ''; const go = file => { if (!list.classList.contains('bulk_select')) { entering = performance.now(); want = typeof file === 'string' ? file : ''; } };
   // 点的就是眼前这一局，酒馆什么也不会做；正在生成时酒馆不让换。这两种都别去开隧道，不然聊天会白白消失好几秒
   const stay = el => { const c = ctx(), id = el.dataset.chid ?? el.getAttribute('chid'), g = el.dataset.grid ?? el.getAttribute('grid'); return document.body.dataset.generating === 'true' || (g != null ? String(g) === String(c.groupId) : id != null && c.groupId == null && String(id) === String(c.characterId)); };
   bin.on(list, 'click', e => { const el = e.target.closest('.character_select,.group_select'); if (!el || e.target.closest('input,.menu_button,.tag') || stay(el)) return; go(); leap(); }, true); const hot = document.querySelector('#HotSwapWrapper'); if (hot) bin.on(hot, 'click', e => { const el = e.target.closest('.avatar'); if (el && !el.dataset.pid && !stay(el)) { go(); leap(); } }, true);
-  const { eventSource: es, eventTypes: ev } = ctx(), changed = id => { if (!entering) return; if (performance.now() - entering > 15000 && !ui.arrive?.waiting) { entering = 0; want = ''; return; } if (want && String(id ?? '') !== want && performance.now() - entering < 9000) return ui.arrive?.more(); entering = 0; want = ''; const g = ui.chat?.game(); if (ui.menu.page?.el.id === 'rightNavHolder') setTimeout(() => { ui.menu.shut(); setTimeout(() => ui.arrive?.play(g), 90); }, 60); else ui.arrive?.play(g); }; es.on(ev.CHAT_CHANGED, changed); bin.add(() => es.removeListener(ev.CHAT_CHANGED, changed));
+  const { eventTypes: ev } = ctx(), changed = id => { if (!entering) return; if (performance.now() - entering > 15000 && !ui.arrive?.waiting) { entering = 0; want = ''; return; } if (want && String(id ?? '') !== want && performance.now() - entering < 9000) return ui.arrive?.more(); entering = 0; want = ''; const g = ui.chat?.game(); if (ui.menu.page?.el.id === 'rightNavHolder') setTimeout(() => { ui.menu?.shut(); setTimeout(() => ui.arrive?.play(g), 90); }, 60); else ui.arrive?.play(g); }; bin.hear(ev.CHAT_CHANGED, changed);
   // 楼层全画出来了就可以落地，不等酒馆把“换了聊天”挨个通知完所有扩展：那一圈常常要两三秒，和眼前看到的没有关系。
   // 这份聊天锁了自己的背景时还是照旧等，免得落地以后背景再换一次
   const page = document.getElementById('chat'), early = () => { if (!entering || performance.now() - entering > 15000 && !ui.arrive?.waiting) return; const c = ctx(), l = page.lastElementChild; if (!l?.classList.contains('mes') || !c.chat?.length || Number(l.getAttribute('mesid')) !== c.chat.length - 1 || page.querySelector(':scope>.welcomePanel') || c.chatMetadata?.custom_background) return; const id = c.getCurrentChatId?.(); if (id == null || id === '' || want && String(id) !== want) return; page.scrollTop = page.scrollHeight; ui.chat?.draw(); ui.hud?.draw(); changed(id); };
@@ -1785,16 +1799,20 @@ function recentList(bin, rows, { short, changed, picked, ticked = () => {} }) {
   import('/scripts/utils.js').then(m => { clock = m.timestampToMoment; }).catch(() => {});
 
   const lang = () => { const l = (localStorage.getItem('language') || navigator.language || 'zh-cn').toLowerCase(); return l.startsWith('zh') ? 'zh-cn' : l; };
-  const ago = m => m?.isValid?.() ? m.clone().locale(lang()).fromNow().replace(/\s+/g, ' ') : '';
+  // 有的客户端打包的 moment 不带中文，换了语言也还是英文。它有这门语言就照旧用它，没有就用浏览器自己的说法，分档和用字都照 moment 的来
+  const WHEN = [['second', 1, 45], ['minute', 60, 45], ['hour', 3600, 22], ['day', 86400, 26], ['month', 2629746, 11], ['year', 31556952, 1 / 0]];
+  const ago = m => { if (!m?.isValid?.()) return ''; const l = lang(), t = m.clone().locale(l); if (t.locale().split('-')[0] === l.split('-')[0]) return t.fromNow().replace(/\s+/g, ' '); const s = (Date.now() - m) / 1000, a = Math.abs(s); for (const [unit, size, most] of WHEN) { const n = Math.round(a / size); if (n >= most) continue; if (unit === 'second' && l === 'zh-cn') return s < 0 ? '几秒后' : '几秒前'; try { return new Intl.RelativeTimeFormat(l).format(s < 0 ? Math.max(1, n) : -Math.max(1, n), unit).replace(/(\d)\s*(?=\p{sc=Han})/gu, '$1 '); } catch { break; } } return t.fromNow(); };
   // 酒馆那一行 → 一份存档
   function fromRow(e) {
     const d = e.querySelector('.chatDate'), M = SillyTavern.libs?.moment, l = (localStorage.getItem('language') || navigator.language || 'zh-cn').toLowerCase(), q = d && M ? M(d.title, ['LL LT', 'LLL', 'LLLL'], l) : null, gid = e.dataset.group || '', avatar = e.dataset.avatar || '';
     return { el: e, id: `${avatar}|${gid}|${e.dataset.file || ''}`, avatar, gid, group: !!gid, name: e.querySelector('.characterName')?.textContent.trim() || '未命名', file: e.dataset.file || '', at: q?.isValid() ? +q : 0, time: q?.isValid() ? ago(q) : d?.textContent.trim() || '', floors: Math.max(0, (parseInt(e.querySelector('.counterBlock small')?.textContent) || 1) - 1), size: e.querySelector('.fileSize')?.textContent.trim() || '', said: clean(e.querySelector('.chatMessage')?.textContent), pin: !!e.querySelector('.recentChatPinned'), src: avatar && !gid ? '/characters/' + encodeURIComponent(avatar) : e.querySelector('.avatar img')?.getAttribute('src') || '' };
   }
-  const clean = s => prose((s || '').replace(/\[The (?:message|chat) is empty\]/, ''));
+  // TauriTavern 给的预览，长回复只有最后四百个字，前面加三个点：第一句多半是断的，从下一句完整的话开始显示
+  const tailed = s => { if (document.documentElement.dataset.fortHost !== 'tauri' || !s.startsWith('...') || [...s].length < 400) return s; const t = s.slice(3).replace(/^[^。！？!?\n]{0,160}[。！？!?\n]+[”’」』"'）)]*\s*/, ''); return t.length > 60 ? t : s; };
+  const clean = s => prose(tailed((s || '').trim().replace(/\[The (?:message|chat) is empty\]/, '')));
   // 服务器给的一条 → 一份存档
   function fromInfo(x, avatar, gid) {
-    const c = ctx(), k = avatar && c.characters.find(q => q.avatar === avatar), g = gid && c.groups.find(q => String(q.id) === String(gid)); if (!k && !g) return null; const file = String(x.file_name || '').replace(/\.jsonl$/, ''), m = clock?.(x.last_mes);
+    if (!x?.file_name) return null; const c = ctx(), k = avatar && c.characters.find(q => q.avatar === avatar), g = gid && c.groups.find(q => String(q.id) === String(gid)); if (!k && !g) return null; const file = String(x.file_name || '').replace(/\.jsonl$/, ''), m = clock?.(x.last_mes);
     return { el: null, id: `${g ? '' : avatar}|${g ? gid : ''}|${file}`, avatar: g ? '' : avatar, gid: g ? String(gid) : '', group: !!g, name: (g || k).name, file, at: m?.isValid?.() ? +m : 0, time: ago(m), floors: Math.max(0, (x.chat_items || 1) - 1), size: x.file_size || '', said: clean(x.mes), pin: false, src: g ? g.avatar_url || '' : k.avatar && k.avatar !== 'none' ? '/characters/' + encodeURIComponent(k.avatar) : '' };
   }
   const cardKey = s => s.group ? 'g' + s.gid : 'c' + s.avatar, late = (a, b) => b.at - a.at;
@@ -1846,9 +1864,9 @@ function recentList(bin, rows, { short, changed, picked, ticked = () => {} }) {
 
   // ── 数据 ──
   // 手上这份名单什么时候不能再用：删了、改了名、角色没了
-  let had = [], asked = 0; const stale = () => { asked = 0; }; { const { eventSource: es, eventTypes: ev } = ctx(); for (const n of ['CHAT_DELETED', 'GROUP_CHAT_DELETED', 'CHAT_RENAMED', 'CHARACTER_DELETED', 'CHARACTER_RENAMED']) if (ev[n]) { es.on(ev[n], stale); bin.add(() => es.removeListener(ev[n], stale)); } }
+  let had = [], asked = 0; const stale = () => { asked = 0; }; { const { eventTypes: ev } = ctx(); for (const n of ['CHAT_DELETED', 'GROUP_CHAT_DELETED', 'CHAT_RENAMED', 'CHARACTER_DELETED', 'CHARACTER_RENAMED']) bin.hear(ev[n], stale); }
   // 删掉一份，手上留着的几处名单都跟着去掉，不会过一会儿又冒出来
-  const gone = f => { if (many) { for (const [id, s] of many) if (s.file === f) many.delete(id); } extra = extra.filter(s => s.file !== f); for (const c of cards) { const n = c.saves.length; c.saves = c.saves.filter(s => s.file !== f); if (c.saves.length < n && totals.has(c.key)) totals.set(c.key, totals.get(c.key) - 1); } cards = cards.filter(c => c.saves.length); }; { const { eventSource: es, eventTypes: ev } = ctx(); for (const n of ['CHAT_DELETED', 'GROUP_CHAT_DELETED']) if (ev[n]) { es.on(ev[n], gone); bin.add(() => es.removeListener(ev[n], gone)); } }
+  const gone = f => { if (many) { for (const [id, s] of many) if (s.file === f) many.delete(id); } extra = extra.filter(s => s.file !== f); for (const c of cards) { const n = c.saves.length; c.saves = c.saves.filter(s => s.file !== f); if (c.saves.length < n && totals.has(c.key)) totals.set(c.key, totals.get(c.key) - 1); } cards = cards.filter(c => c.saves.length); }; { const { eventTypes: ev } = ctx(); for (const n of ['CHAT_DELETED', 'GROUP_CHAT_DELETED']) bin.hear(ev[n], gone); }
   let extra = [], timer = 0; bin.add(() => clearTimeout(timer));
   const merge = l => { const have = new Set(l.map(s => s.id)); return [...l, ...extra.filter(s => !have.has(s.id)).sort(late)]; };
   function build(els) { round++; const l = [...els].map(fromRow), ids = new Set(l.map(s => s.id)); if (had.some(id => !ids.has(id))) stale(); had = [...ids]; extra = extra.filter(s => alive(s)); cards = sort(merge(l)); if (!cards.some(c => c.key === open)) open = ''; draw(); clearTimeout(timer); timer = setTimeout(() => widen(l), 900); void whole_(); return view.length; }
@@ -1974,9 +1992,10 @@ function mountHome(bin, opts, ui) {
   // 照酒馆自己的走法：先选角色，记下现在玩的是谁，再打开这一份。不去点它那一行，因为点了就不知道读完没有
   // 群聊也一样，先选群：只开存档不选群，酒馆不知道自己在哪个群里，之后说的话会落到别处
   async function into(s, mine) {
-    const c = SillyTavern.getContext(), mods = await import('/scripts/RossAscends-mods.js').catch(() => null); try {
-      if (s.group) { const g = await import('/scripts/group-chats.js'); await g.openGroupById(s.gid); } else await c.selectCharacterById(c.characters.findIndex(x => x.avatar === s.avatar));
-      if (mine !== jump) return; if (s.group) mods?.setActiveGroup?.(s.gid); else mods?.setActiveCharacter?.(s.avatar); c.saveSettingsDebounced?.(); if (inside() === s.file) return; if (s.group) await c.openGroupChat(s.gid, s.file); else await c.openCharacterChat(s.file);
+    const c = SillyTavern.getContext(), core = await import('/script.js').catch(() => null); try {
+      // 顺手说明要的是哪一份：听得懂的客户端就直接开它，不用先读一遍上次那份；酒馆不认这一句，照旧两步走
+      if (s.group) { const g = await import('/scripts/group-chats.js'); await g.openGroupById(s.gid, { chatId: s.file }); } else await c.selectCharacterById(c.characters.findIndex(x => x.avatar === s.avatar), { chatFile: s.file });
+      if (mine !== jump) return; if (s.group) core?.setActiveGroup?.(s.gid); else core?.setActiveCharacter?.(s.avatar); c.saveSettingsDebounced?.(); if (inside() === s.file) return; if (s.group) await c.openGroupChat(s.gid, s.file); else await c.openCharacterChat(s.file);
     } catch (e) { console.warn('[浮城主题] 没能打开这份存档', e); }
   }
   // 手机上：倾斜手机，投影转过来看你，存档那扇窗和身后的浮城跟着挪一点
@@ -2004,7 +2023,7 @@ function mountHome(bin, opts, ui) {
 
   // 底下一行：模型连上没有。没连上就点它去接口页
   const line = $('.base button'), link = () => { const c = SillyTavern.getContext(), st = c.onlineStatus, ok = !!st && st !== 'no_connection', name = c.mainApi === 'openai' ? c.getChatCompletionModel?.() : st; line.dataset.ok = ok ? '1' : ''; line.children[1].textContent = ok ? (name && name !== 'Valid' ? name + ' ' : '') + '已连接' : '未连接模型，前往接口设置'; };
-  { const { eventSource: es, eventTypes: ev } = SillyTavern.getContext(), seen = () => { if (ui.chat.game()) ever = true; }; es.on(ev.CHAT_CHANGED, seen); bin.add(() => es.removeListener(ev.CHAT_CHANGED, seen)); for (const k of ['ONLINE_STATUS_CHANGED', 'CHATCOMPLETION_MODEL_CHANGED', 'MAIN_API_CHANGED', 'CHATCOMPLETION_SOURCE_CHANGED']) if (ev[k]) { es.on(ev[k], link); bin.add(() => es.removeListener(ev[k], link)); } } link();
+  { const { eventTypes: ev } = SillyTavern.getContext(); bin.hear(ev.CHAT_CHANGED, () => { if (ui.chat.game()) ever = true; }); for (const k of ['ONLINE_STATUS_CHANGED', 'CHATCOMPLETION_MODEL_CHANGED', 'MAIN_API_CHANGED', 'CHATCOMPLETION_SOURCE_CHANGED']) bin.hear(ev[k], link); } link();
   // 菜单盖着的时候，投影先歇着，不白耗显卡
   bin.add(onStill(v => { box.classList.toggle('away', v); h?.rest(v); }));
   edges(bin, rows); lean(bin, [[saves, 6], [save, -6]], () => on && innerWidth > 1000 && !ui.menu?.page);
@@ -2143,7 +2162,8 @@ function mountPlain(bin) {
   const EMO = /^[\s\u274C\u2714\u2705\uFE0F]+/u, keys = document.getElementById('viewSecrets'), api = document.getElementById('rm_api_block');
   if (keys) for (const k of ['missing_key_text', 'key_saved_text']) { const old = keys.getAttribute(k); if (old && EMO.test(old)) { keys.setAttribute(k, old.replace(EMO, '')); bin.add(() => keys.setAttribute(k, old)); } }
   if (api) for (const i of api.querySelectorAll('input[placeholder]')) if (EMO.test(i.placeholder)) i.placeholder = i.placeholder.replace(EMO, '');
-  const list = document.getElementById('select_chat_div'), tidy = () => { for (const e of list.querySelectorAll('.chat_messages_num')) if (e.textContent.includes('💬')) e.textContent = e.textContent.replace(/\s*💬/u, ' 层'); }; if (list) { bin.observe(new MutationObserver(tidy), [list, { childList: true, subtree: true }]); tidy(); }
+  // 只改有气泡的那几个字：旁边可能还藏着给读屏软件念的一句，整段重写会把它也翻到明面上
+  const list = document.getElementById('select_chat_div'), tidy = () => { for (const e of list.querySelectorAll('.chat_messages_num')) if (e.textContent.includes('💬')) for (const w = document.createTreeWalker(e, 4); w.nextNode();) w.currentNode.data = w.currentNode.data.replace(/\s*💬/u, ' 层'); }; if (list) { bin.observe(new MutationObserver(tidy), [list, { childList: true, subtree: true }]); tidy(); }
   // 酒馆中文里漏掉没翻的几句，顺手补上（只在中文界面）
   if (/^zh/i.test(localStorage.getItem('language') || navigator.language || '')) {
     const fix = (box, sel, map) => { const b = document.querySelector(box); if (!b) return; const run = () => { for (const e of b.querySelectorAll(sel)) for (const [from, to] of map) if (e.childElementCount === 0 && e.textContent.includes(from)) e.textContent = e.textContent.replace(from, to); }; bin.observe(new MutationObserver(run), [b, { childList: true, subtree: true }]); run(); };
@@ -2304,7 +2324,7 @@ function mountCursor(bin, opts) {
   const inner = new WeakMap(), shade = () => { if (el.media !== 'all') return; for (const e of document.querySelectorAll('body>*,#hemini-layer>*,#chat .mes_text *')) { const r = e.shadowRoot; if (!r || /^hemini-(settings|shop)-host/.test(e.id)) continue; const all = [...r.styleSheets, ...r.adoptedStyleSheets].filter(x => x.ownerNode?.id !== 'fort-cursor'), stamp = all.length + '|' + all.reduce((n, x) => { try { return n + x.cssRules.length; } catch { return n; } }, 0); if (inner.get(r) === stamp) continue; inner.set(r, stamp); let css = ''; for (const x of all) css += sheet(x); let q = r.getElementById('fort-cursor'); if (!q) { q = document.createElement('style'); q.id = 'fort-cursor'; r.append(q); worn.add(new WeakRef(q)); } q.textContent = BASE.replace('html{', ':host{') + css; } };
   const later = () => { if (!soon) soon = window.requestIdleCallback ? requestIdleCallback(scan, { timeout: 1500 }) : setTimeout(scan, 200); }; later();
   bin.observe(new MutationObserver(l => { if (l.some(m => [...m.addedNodes].some(n => n !== el && /^(LINK|STYLE)$/.test(n.nodeName)))) setTimeout(later, 400); }), [document.head, { childList: true }]);
-  const { eventSource: es, eventTypes: ev } = SillyTavern.getContext(); for (const n of [ev.CHAT_CHANGED, ev.CHARACTER_MESSAGE_RENDERED, ev.APP_READY]) if (n) { es.on(n, later); bin.add(() => es.removeListener(n, later)); }
+  const { eventTypes: ev } = SillyTavern.getContext(); for (const n of [ev.CHAT_CHANGED, ev.CHARACTER_MESSAGE_RENDERED, ev.APP_READY]) bin.hear(n, later);
   return { scan, set(on) { set(on); if (on) { for (const f of document.querySelectorAll('#chat iframe')) wear(f); } else for (const r of worn) { const q = r.deref(); if (q) inner.delete(q.getRootNode()); q?.remove(); worn.delete(r); } if (on) shade(); } };
 }
 
@@ -2347,7 +2367,7 @@ function mountRelief(bin, opts, ui) {
   const chat = document.getElementById('chat'), ctx = () => SillyTavern.getContext(), out = {};
 
   // ── 1. 进存档的路上 ──
-  if (chat && CSS.supports('content-visibility', 'auto') && CSS.supports('contain-intrinsic-height', 'auto 600px')) { const css = document.createElement('style'); css.id = 'fort-relief'; css.textContent = '[data-fort-hold] #chat>.mes:not(.last_mes){content-visibility:auto;contain-intrinsic-height:auto 600px}'; document.head.append(bin.node(css)); }
+  if (chat && CSS.supports('content-visibility', 'auto') && CSS.supports('contain-intrinsic-height', 'auto 600px')) { const css = document.createElement('style'); css.id = 'fort-relief'; css.textContent = '[data-fort-hold] #chat:not([data-tt-chat-surface=bounded])>.mes:not(.last_mes){content-visibility:auto;contain-intrinsic-height:auto 600px}'; document.head.append(bin.node(css)); }
 
   // ── 2. 保存设置 ── JSON.rawJSON：把已经写好的一段原样放进去。写出来的结果和原来一字不差
   if (typeof JSON.rawJSON === 'function') {
@@ -2357,12 +2377,12 @@ function mountRelief(bin, opts, ui) {
     }, held = [];      // 只留弱引用：换了预设，旧的那份大脚本才放得掉
     bin.add(() => { for (const r of held) { const o = r.deref(); if (o) Reflect.deleteProperty(o, 'toJSON'); } });
     const walk = l => { if (Array.isArray(l)) for (const x of l) { wrap(x); if (Array.isArray(x?.scripts)) walk(x.scripts); if (Array.isArray(x?.value)) walk(x.value); else wrap(x?.value); } }, look = () => { try { const c = ctx(); walk(c.chatCompletionSettings?.extensions?.tavern_helper?.scripts); const h = c.extensionSettings?.tavern_helper?.script; walk(h?.scripts); } catch { /* 样子变了就算了 */ } };
-    look(); const { eventSource: es, eventTypes: ev } = ctx(); for (const n of [ev.SETTINGS_UPDATED, ev.OAI_PRESET_CHANGED_AFTER, ev.PRESET_CHANGED]) if (n) { es.on(n, look); bin.add(() => es.removeListener(n, look)); }
+    look(); const { eventTypes: ev } = ctx(); for (const n of [ev.SETTINGS_UPDATED, ev.OAI_PRESET_CHANGED_AFTER, ev.PRESET_CHANGED]) bin.hear(n, look);
   }
   // ── 3. 不玩的大卡 ── 只在酒馆本来就是“先记摘要、打开再读”的方式下才动：摘要里有哪几格，照着现成的摘要抄，以后酒馆加了减了都跟得上
-  const { eventSource: es, eventTypes: ev } = ctx(), slim = (o, like) => { const r = {}; for (const k in like) r[k] = k === 'shallow' ? true : like[k] && typeof like[k] === 'object' && !Array.isArray(like[k]) ? slim(o?.[k] || {}, like[k]) : o?.[k]; return r; };
+  const { eventTypes: ev } = ctx(), slim = (o, like) => { const r = {}; for (const k in like) r[k] = k === 'shallow' ? true : like[k] && typeof like[k] === 'object' && !Array.isArray(like[k]) ? slim(o?.[k] || {}, like[k]) : o?.[k]; return r; };
   let rest = 0; const put = () => { clearTimeout(rest); rest = setTimeout(() => { const c = ctx(), l = c.characters, like = l?.find(x => x?.shallow); if (!like || c.groupId || typeof c.unshallowCharacter !== 'function' || document.body.dataset.generating === 'true') return; const keep = [l[c.characterId]?.avatar, ui.home?.who?.()]; for (let i = 0; i < l.length; i++) { const x = l[i]; if (x && !x.shallow && !keep.includes(x.avatar) && (x.json_data?.length || 0) > 2e6) l[i] = slim(x, like); } }, 9000); };
-  es.on(ev.CHAT_CHANGED, put); bin.add(() => { clearTimeout(rest); es.removeListener(ev.CHAT_CHANGED, put); }); out.put = put;
+  bin.hear(ev.CHAT_CHANGED, put); bin.add(() => clearTimeout(rest)); out.put = put;
   return out;
 }
 
@@ -2407,7 +2427,7 @@ function mountDial(bin, opts, ui) {
   function show(v, quick) { if (v && missing()) scan(); if (v === shown && !quick) return; shown = v; mark('brow', v); away.to = v ? 0 : 100; if (quick || calm()) away.jump(away.to); wake(tick); }
 
   // ── 拨 ──
-  const down = e => { if (!onPhone() || e.button || !shown) return; held = { id: e.pointerId, x: e.clientX, y: e.clientY, at: pos.v, v: 0, last: 0, t: performance.now(), moved: false }; };
+  const down = e => { if (!onPhone() || e.button || !shown || document.documentElement.hasAttribute('data-tt-drawer-bar')) return; held = { id: e.pointerId, x: e.clientX, y: e.clientY, at: pos.v, v: 0, last: 0, t: performance.now(), moved: false }; };
   const move = e => {
     if (!held || e.pointerId !== held.id) return; const d = onSide() ? e.clientY - held.y : e.clientX - held.x; if (!held.moved) { if (Math.abs(d) < 7) return; held.moved = true; held.zero = d; mark('spin'); clearTimeout(named); try { pad.setPointerCapture(e.pointerId); } catch { /* 手指已经抬了 */ } }
     const now = performance.now(), x = d - held.zero; held.v = held.v * .6 + (x - held.last) / Math.max(1, now - held.t) * .4; held.last = x; held.t = now; pos.jump(held.at - x / 50 * 100); paint();
@@ -2416,7 +2436,7 @@ function mountDial(bin, opts, ui) {
     if (!held || e.pointerId !== held.id) return; const h = held; held = null; if (!h.moved) return; swallow = true; setTimeout(() => { swallow = false; }, 60); if (performance.now() - h.t > 90) h.v = 0;
     pos.s = -h.v * 1000 / 50 * 100 * .5; pos.to = Math.round((pos.v - h.v * 190 / 50 * 100) / 100) * 100; wake(tick); named = setTimeout(() => mark('spin', false), 900);
     // 菜单开着时，转到哪枚就换到哪一页
-    const n = items.length, i = ((Math.round(pos.to / 100) % n) + n) % n, c = items[i]?.cell; if (ui.menu.page && c && c !== ui.menu.page) setTimeout(() => { if (!held && ui.menu.page && ui.menu.page !== c) ui.menu.go(c.el.id); }, 170);
+    const n = items.length, i = ((Math.round(pos.to / 100) % n) + n) % n, c = items[i]?.cell; if (ui.menu.page && c && c.el !== ui.menu.page.el) setTimeout(() => { if (!held && ui.menu?.page && ui.menu.page.el !== c.el) ui.menu.go(c.el.id); }, 170);
   };
   for (const e of [holder, pad]) { bin.on(e, 'pointerdown', down, true); bin.on(e, 'pointermove', move, true); for (const t of ['pointerup', 'pointercancel']) bin.on(e, t, up, true); bin.on(e, 'click', e => { if (swallow) { e.preventDefault(); e.stopImmediatePropagation(); } }, true); }
 
@@ -2427,8 +2447,8 @@ function mountDial(bin, opts, ui) {
   const state = () => { clearTimeout(late); if (!onPhone()) return; if (marked('face')) return show(false); if (!read()) return show(true); late = setTimeout(() => { if (read() && chat.scrollTop > 10 && !held && !marked('spin')) show(false); }, 2600); };
   bin.observe(new MutationObserver(state), [document.documentElement, { attributes: true, attributeFilter: ['chat', 'menu', 'start', 'face', 'phone'].map(k => 'data-fort-' + k) }]);
   bin.on(document, 'focusin', e => { if (e.target.id === 'send_textarea' && onPhone() && read()) show(false); });
-  bin.add(ui.menu.onChange(c => { if (!onPhone()) return; const i = c ? items.findIndex(x => x.cell === c) : 0; if (i >= 0) face(i); }));
-  const again = () => { for (const e of holder.querySelectorAll('[data-fort-seat]')) e.removeAttribute('data-fort-seat'); scan(); state(); }; bin.add(ui.phone.onTurn(again)); bin.on(window, 'resize', () => { if (onPhone()) { inset(); paint(); } }); let soon = 0; bin.observe(new MutationObserver(() => { clearTimeout(soon); soon = setTimeout(scan, 60); }), [holder, { childList: true }]); again();
+  bin.add(ui.menu.onChange(c => { if (!onPhone()) return; const i = c ? items.findIndex(x => x.cell?.el === c.el) : 0; if (i >= 0) face(i); }));
+  const again = () => { for (const e of holder.querySelectorAll('[data-fort-seat]')) e.removeAttribute('data-fort-seat'); scan(); state(); mark('brow', onPhone() && shown); }; bin.add(ui.phone.onTurn(again)); bin.on(window, 'resize', () => { if (onPhone()) { inset(); paint(); } }); let soon = 0; bin.observe(new MutationObserver(() => { clearTimeout(soon); soon = setTimeout(scan, 60); }), [holder, { childList: true }]); again();
   // 菜单开着时，手指落在两枚图标中间也算在拨转盘。酒馆会把它当成“点了外面”，把菜单收掉，所以不让它听见
   for (const t of ['touchstart', 'mousedown']) bin.on(pad, t, e => e.stopPropagation(), { passive: true });
   bin.add(() => { clearTimeout(late); clearTimeout(named); clearTimeout(soon); sleep(tick); for (const x of items) { undrive(x.el); x.el.removeAttribute('data-fort-seat'); } undrive(brow); mark('spin', false); mark('brow', false); });
@@ -2478,15 +2498,77 @@ function mountDeck(bin, opts, ui) {
   // 离开聊天、开了菜单，就转回正面
   bin.observe(new MutationObserver(() => { if (at && (!marked('chat') || marked('start') || !onPhone())) { at = 0; turn.jump(0); sleep(tick); end(); } }), [document.documentElement, { attributes: true, attributeFilter: ['chat', 'start', 'phone'].map(k => 'data-fort-' + k) }]);
   // 换了一份存档，就转回正面看它
-  { const c = SillyTavern.getContext(), n = c.eventTypes.CHAT_CHANGED; let id = c.chatId; const came = v => { if (v === id) return; id = v; if (at && onPhone()) to(0); }; c.eventSource.on(n, came); bin.add(() => c.eventSource.removeListener(n, came)); }
+  { const c = SillyTavern.getContext(), n = c.eventTypes.CHAT_CHANGED; let id = c.chatId; const came = v => { if (v === id) return; id = v; if (at && onPhone()) to(0); }; bin.hear(n, came); }
   bin.on(document, 'keydown', e => { if (e.key === 'Escape' && at) { e.preventDefault(); e.stopPropagation(); to(0); } }, true);
   bin.add(() => { sleep(tick); for (const e of [...faces.map(f => f[0]), ...veils]) undrive(e); for (const k of ['face', 'face-l', 'face-r', 'turning']) mark(k, false); });
   return { to, get at() { return at; } };
 }
 
 return{mountDeck};})();
+// ═══ ui/hand.js
+const $ui_hand=(()=>{const { marked }=$ui_motion;// 少些误触：手机的返回键先关掉最上面那层，不会一下退出酒馆；正在写的时候屏幕不熄；切到别的标签页去等，写完了标题上看得见。
+// 另外两件跟预设有关的也放在这里：自己发起的刷新，刷完回到原来的聊天；换连接配置时预设被一起换走，能一键换回来
+
+
+function mountHand(bin, opts, ui) {
+  const ctx = () => SillyTavern.getContext(), writing = () => document.body.dataset.generating === 'true', on = (name, fn) => bin.hear(ctx().eventTypes?.[name], fn);
+
+  const shown = q => { const e = document.querySelector(q); return e?.checkVisibility?.() ? e : null; }, over = [['#dialogue_popup', '#dialogue_popup_cancel'], ['#select_chat_popup', '#select_chat_cross'], ['#character_popup', '#character_cross'], ['#options', '#options_button'], ['#extensionsMenu', '#extensionsMenuButton']];
+  // ── 返回键 ── 对话框自己就认返回键；菜单、剧情、本轮、右键菜单不是对话框，替它们各登记一次。只在触屏上用，电脑上 Esc 另有安排
+  if (window.CloseWatcher && matchMedia('(pointer: coarse)').matches) {
+    let w = null, t = 0;
+    // 盖在菜单上面的几样是普通的层，不是对话框：先关它们
+    const top = () => { const o = over.find(([q, x]) => shown(q) && document.querySelector(x)); return o ? () => document.querySelector(o[1]).click() : base(); }, base = () => ui.quick?.open ? () => ui.quick.shut() : ui.menu?.page ? () => ui.menu.shut() : ui.deck?.at ? () => ui.deck.to(0) : null;
+    const sync = () => { const has = !!top(); if (has && !w) { try { const x = w = new CloseWatcher(); x.onclose = () => { if (w === x) w = null; top()?.(); soon(420); }; } catch { w = null; } } else if (!has && w) { const x = w; w = null; x.onclose = null; x.destroy(); } }, soon = (ms = 60) => { clearTimeout(t); t = setTimeout(sync, ms); };
+    bin.observe(new MutationObserver(() => soon()), [document.documentElement, { attributes: true }]); bin.on(document, 'click', () => soon(380), true); bin.add(() => { clearTimeout(t); if (w) { w.onclose = null; w.destroy(); w = null; } });
+  }
+
+  // 安卓上的 TauriTavern 不走浏览器那一套：按了返回键，它来叫页面上这个函数，弹窗、抽屉、菜单都会替你关，都没有就退出这份聊天。
+  // 翻到了剧情、本轮那两面，或者开着 Hemini 自己的窗，它看不出来，会直接把聊天退掉，所以排在它前面先接一下
+  { const K = '__TAURITAVERN_HANDLE_BACK__', was = window[K]; if (typeof was === 'function') {
+    const mine = () => {
+      if (document.querySelector('dialog[open]')) return false; const d = [...document.getElementById('hemini-layer')?.children || []].map(h => h.shadowRoot?.querySelector('dialog[open]')).find(Boolean);
+      if (d) { if (d.dispatchEvent(new Event('cancel', { cancelable: true }))) d.close(); return true; } if (over.some(([q]) => shown(q)) || ui.menu?.page || !ui.deck?.at) return false; ui.deck.to(0); return true;
+    }, take = () => mine() || was(); window[K] = take; bin.add(() => { if (window[K] === take) window[K] = was; });
+  } }
+
+  // ── 正在写就不熄屏 ── 以酒馆自己的“正在生成”记号为准，最多撑一刻钟；切走时系统会收回去，切回来再要一次
+  let lock = null, asking = false, since = 0, title = '', cap = 0, got = false; const drop = () => { clearTimeout(cap); const l = lock; lock = null; l?.release().catch(() => {}); };
+  async function hold() { if (lock || asking || document.hidden || !writing() || !navigator.wakeLock || Date.now() - since > 900000) return; asking = true; try { const l = await navigator.wakeLock.request('screen'); if (!writing()) l.release().catch(() => {}); else { lock = l; clearTimeout(cap); cap = setTimeout(drop, Math.max(0, 900000 - (Date.now() - since))); l.addEventListener('release', () => { if (lock === l) lock = null; }); } } catch { /* 没有这项能力，或者不是安全连接 */ } finally { asking = false; } }
+  const back = () => { if (title && document.title !== title) document.title = title; title = ''; };
+  const look = () => { if (writing()) { if (!since) { since = Date.now(); got = false; } back(); hold(); } else { if (since && got && document.hidden && Date.now() - since > 1500 && !title) { title = document.title; document.title = '回复完成 · ' + title; } since = 0; drop(); } };
+  on('MESSAGE_RECEIVED', () => { got = true; });      // 真收到一条才算写完：失败了、被停了，或者后台在总结，都不算
+  bin.observe(new MutationObserver(look), [document.body, { attributes: true, attributeFilter: ['data-generating'] }]); bin.on(document, 'visibilitychange', () => { if (document.hidden) return; back(); hold(); }); bin.add(() => { drop(); back(); });
+
+  // ── 刷完回到原来的聊天 ── 字条由发起刷新的那一方写（见 Hemini 面板 care.js），只用一次；五分钟以前的不算
+  const KEY = 'hemini-return-v1', sleep = ms => new Promise(r => setTimeout(r, ms));
+  async function home() {
+    let s = null; try { s = JSON.parse(sessionStorage.getItem(KEY) || 'null'); sessionStorage.removeItem(KEY); } catch { } if (!s?.chat || Date.now() - s.at > 300000 || ctx().chatId) return;
+    try {
+      if (s.group) { const g = ctx().groups?.find(x => x.id === s.group); if (!g?.chats?.includes(s.chat)) return; const m = await import('/scripts/group-chats.js'); await m.openGroupById(s.group); if (ctx().chatId !== s.chat) await ctx().openGroupChat(s.group, s.chat); return; }
+      const i = ctx().characters.findIndex(x => x.avatar === s.avatar); if (i < 0) return; ctx().selectCharacterById(i); for (let k = 0; k < 60 && !ctx().chatId; k++) await sleep(100); if (!ctx().chatId || ctx().chatId === s.chat) return;
+      const r = await fetch('/api/characters/chats', { method: 'POST', headers: ctx().getRequestHeaders(), body: JSON.stringify({ avatar_url: s.avatar, simple: true }) }), l = r.ok ? Object.values(await r.json()) : []; if (l.some(x => String(x?.file_name || '').replace(/\.jsonl$/, '') === s.chat)) await ctx().openCharacterChat(s.chat);
+    } catch (e) { console.warn('[酒馆拓展包] 没能回到原来的聊天', e); }
+  }
+  let went = false; const once = () => { if (went) return; went = true; home(); }; on('APP_READY', once); if (!document.getElementById('preloader') && ctx().characters?.length) once();
+
+  // ── 换连接配置，预设被一起换走 ── 面板是跟着预设走的，那时它已经不在了，只能由这边来说
+  // 玩家自己在下拉框里换预设不管；只有刚换了连接配置、而那条配置里正好存着这份预设，才算是被带走的
+  const HEM = /^\s*hemini/i, now = () => String(ctx().chatCompletionSettings?.preset_settings_openai || ''), cm = () => ctx().extensionSettings?.connectionManager; let was = now(), line = cm()?.selectedProfile, tell = 0;
+  // 预设里也可能存着接口和模型。换回来时只要预设，刚换好的连接不动
+  async function regain(pm, v) { const s = ctx().chatCompletionSettings, was = s.bind_preset_to_connection; s.bind_preset_to_connection = false; try { const { eventSource: es, eventTypes: ev } = ctx(); await new Promise(done => { const f = () => { es.removeListener(ev.OAI_PRESET_CHANGED_AFTER, f); done(); }; es.on(ev.OAI_PRESET_CHANGED_AFTER, f); setTimeout(f, 4000); pm.selectPreset(v); }); } finally { ctx().chatCompletionSettings.bind_preset_to_connection = was; } }
+  const note = () => { was = now() || was; line = cm()?.selectedProfile; }; for (const k of ['APP_READY', 'CHAT_CHANGED', 'CONNECTION_PROFILE_LOADED']) on(k, note);      // 开机那一刻设置还没读进来，读好了再记
+  on('OAI_PRESET_CHANGED_AFTER', () => {
+    const n = now(), old = was, c = cm(), p = c?.profiles?.find(x => x.id === c.selectedProfile), taken = HEM.test(old) && !HEM.test(n) && c?.selectedProfile !== line && p?.preset === n && ctx().extensionSettings?.heminiCare?.lines?.[c.selectedProfile] !== 'with'; was = n; if (!taken) return; line = c.selectedProfile; clearTimeout(tell);
+    tell = setTimeout(() => { const pm = ctx().getPresetManager('openai'), v = pm?.findPreset?.(old); if (v == null || HEM.test(now())) return; toastr.info('该连接配置包含其他预设，Hemini 已停用。点击此处切回「' + old + '」。', '酒馆拓展包', { timeOut: 15000, extendedTimeOut: 8000, onclick: () => regain(pm, v) }); }, 1200);
+  }); bin.add(() => clearTimeout(tell));
+  return { sync: look };
+}
+
+return{mountHand};})();
 // ═══ ui/engine.js
-const $ui_engine=(()=>{const { Bin, mark }=$ui_motion;const { mountWorld }=$ui_world;const { mountDive }=$ui_dive;const { mountMenu }=$ui_menu;const { mountChat }=$ui_chat;const { mountComposer }=$ui_composer;const { mountHud }=$ui_hud;const { mountLibrary }=$ui_library;const { mountHome }=$ui_home;const { mountPopups }=$ui_popups;const { mountArrive }=$ui_arrive;const { mountFind }=$ui_find;const { mountPlain }=$ui_plain;const { mountQuick }=$ui_quick;const { mountFloat }=$ui_float;const { mountTour }=$ui_tour;const { mountScenes }=$ui_scenes;const { mountCursor }=$ui_cursor;const { mountBadge }=$ui_badge;const { mountCover }=$ui_cover;const { mountRelief }=$ui_relief;const { mountPhone }=$ui_phone;const { mountDial }=$ui_dial;const { mountDeck }=$ui_deck;const { form, layer, lists, sound, stage }=$shared_fx;const { UI }=$ui_lit;// 浮城界面的总开关：选了浮城主题就 start()，换成别的主题就 stop()，来去都干干净净。
+const $ui_engine=(()=>{const { Bin, mark }=$ui_motion;const { mountWorld }=$ui_world;const { mountDive }=$ui_dive;const { mountMenu }=$ui_menu;const { mountChat }=$ui_chat;const { mountComposer }=$ui_composer;const { mountHud }=$ui_hud;const { mountLibrary }=$ui_library;const { mountHome }=$ui_home;const { mountPopups }=$ui_popups;const { mountArrive }=$ui_arrive;const { mountFind }=$ui_find;const { mountPlain }=$ui_plain;const { mountQuick }=$ui_quick;const { mountFloat }=$ui_float;const { mountTour }=$ui_tour;const { mountScenes }=$ui_scenes;const { mountCursor }=$ui_cursor;const { mountBadge }=$ui_badge;const { mountCover }=$ui_cover;const { mountRelief }=$ui_relief;const { mountPhone }=$ui_phone;const { mountDial }=$ui_dial;const { mountDeck }=$ui_deck;const { mountHand }=$ui_hand;const { form, layer, lists, sound, stage }=$shared_fx;const { UI }=$ui_lit;// 浮城界面的总开关：选了浮城主题就 start()，换成别的主题就 stop()，来去都干干净净。
+
 
 
 
@@ -2529,7 +2611,7 @@ function relieve(bin) {
 const ui = {};
 const part = (k, fn) => { try { ui[k] = fn(bin, opts, ui); } catch (e) { console.error(`[浮城主题] ${k} 没装上，其余部分照常`, e); } };
 // 界面的其余部分。先后有讲究：后面的会用到前面的
-const REST = { menu: mountMenu, composer: mountComposer, chat: mountChat, float: mountFloat, hud: mountHud, arrive: mountArrive, library: mountLibrary, home: mountHome, cover: mountCover, popups: mountPopups, find: mountFind, quick: mountQuick, scenes: mountScenes, plain: mountPlain, badge: mountBadge, dial: mountDial, deck: mountDeck, tour: mountTour };
+const REST = { menu: mountMenu, composer: mountComposer, chat: mountChat, float: mountFloat, hud: mountHud, arrive: mountArrive, library: mountLibrary, home: mountHome, cover: mountCover, popups: mountPopups, find: mountFind, quick: mountQuick, scenes: mountScenes, plain: mountPlain, badge: mountBadge, dial: mountDial, deck: mountDeck, tour: mountTour, hand: mountHand };
 // 开机时（opts.boot）先只有背景和加载画面，其余的等 finish()；中途换上主题就一次装齐
 function start(o = {}) {
   if (bin) return;
@@ -2576,7 +2658,10 @@ const { fortTooltips }=$tooltip;const { start:startUi, finish:finishUi, stop:sto
 
 
 
-const VERSION = "4.2.3";
+// TauriTavern 的版面有几处和酒馆不一样，给样式留个记号。这两个量都是它写明的对外标记，酒馆里没有
+if (window.__TAURI_RUNNING__ === true || window.__TAURITAVERN__) document.documentElement.dataset.fortHost = 'tauri';
+
+const VERSION = "4.2.4";
 const THEME_REV = 5;          // 主题文件改过就加一（build.mjs 里维护）
 const NS = 'fort_theme';
 const BASE = new URL('.', new URL('index.js',import.meta.url).href);
@@ -2608,6 +2693,9 @@ let boot = null;            // 正在开机：{ v, style }。酒馆忙着读文�
 function customCssText() {
   return document.getElementById('custom-style')?.textContent ?? ctx().powerUserSettings?.custom_css ?? '';
 }
+// 样式表的开和关，要改样式表自己的，别改标签上的 media：Safari 那一系内核（iPhone、Mac 上的客户端也是）碰到标签变了会把整张表重新取一遍，
+// 中间有一会儿新的旧的都不在，图标先缩回酒馆原来的样子、再从左上角飞回来，开机时量的尺寸也不对。表还没下载到时才改标签
+const lay = (l, on) => { const m = on ? 'all' : 'not all'; if (l.sheet) l.sheet.media.mediaText = m; else l.media = m; };
 function link(v) {
   if (!links[v]) {
     const l = document.createElement('link');
@@ -2641,7 +2729,7 @@ function setActive(v) {
     if (wanted !== v || (v && active === v)) return;       // 等样式的工夫又换了别的；或者已经换好了
     const swap = () => {
       if (wanted !== v) return;                            // 等这一帧的工夫，又换成别的了
-      for (const k of Object.keys(links)) links[k].media = k === v ? 'all' : 'not all';
+      for (const k of Object.keys(links)) lay(links[k], k === v);
       if (active) stopUi();                                // 夜换纸、纸换夜：画布上的颜色要重画一遍
       active = v;
       mark();
@@ -2650,10 +2738,16 @@ function setActive(v) {
       document.dispatchEvent(new CustomEvent('fort-theme-change', { detail: { active } }));
     };
     // 夜和纸互换：整个画面慢慢化过去，像天亮、像天黑。浏览器不支持、或开了“减少动态”，就直接换
-    if (active && v && document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches && !document.body.classList.contains('reduced-motion')) document.startViewTransition(swap); else swap();
+    // 窗口被别的窗口盖住时浏览器不肯做这段过渡，会报一声错；画面照样换好了，那一声不用管
+    if (active && v && document.startViewTransition && !document.hidden && !matchMedia('(prefers-reduced-motion: reduce)').matches && !document.body.classList.contains('reduced-motion')) { const t = document.startViewTransition(swap); for (const p of [t.ready, t.finished]) p?.catch(() => {}); } else swap();
   };
   if (!l) return go();
-  if (!active) { l.media = 'all'; mark(); }                // 刚开机，或从别的主题换过来：样式先挂上
+  if (curtain) return void Promise.all([opened(l), curtain.closed]).then(([ok]) => {
+    if (wanted !== v) return; if (!ok) return failed(v);
+    // 上次的聊天可能已经自动打开了，那一声“换了聊天”我们没赶上：照平时进存档的规矩，守到最新一句。已经自己翻到别处的不动
+    const c = document.getElementById('chat'), fresh = !!c && ctx().getCurrentChatId?.() != null && (c.scrollTop < 4 || c.scrollHeight - c.scrollTop - c.clientHeight < 140); go(); if (fresh) ui.chat?.hug();
+  }).finally(raise);
+  if (!active) { lay(l, true); mark(); }                // 刚开机，或从别的主题换过来：样式先挂上
   if (full(l)) return go();
   // 版面尺寸要照着样式量，所以等样式到了再开工；夜和纸互换时也等新的到位才切，中间不闪
   opened(l).then(ok => { if (ok) go(); else if (wanted === v) failed(v); });
@@ -2672,11 +2766,21 @@ function bootUp(v, l, mark) {
   const style = document.createElement('style'); style.id = 'fort-boot'; style.textContent = BOOT[v]; document.head.append(style); mark();
   const me = boot = { v, style, l }, { eventSource: es, eventTypes: ev } = ctx();
   startUi({ day: v === 'paper', settings, save: () => ctx().saveSettingsDebounced(), boot: true });
-  const go = async () => { es.removeListener(ev.APP_INITIALIZED, go); es.removeListener(ev.APP_READY, go); if (boot !== me) return; ui.dive?.begin(); const ok = await opened(l); if (boot !== me) return; if (!ok) { endBoot(true); return failed(v); } l.media = 'all'; active = v; await finishUi(); if (boot !== me) return; endBoot(); renderStatus(); document.dispatchEvent(new CustomEvent('fort-theme-change', { detail: { active } })); };
+  const go = async () => { es.removeListener(ev.APP_INITIALIZED, go); es.removeListener(ev.APP_READY, go); if (boot !== me) return; ui.dive?.begin(); const ok = await opened(l); if (boot !== me) return; if (!ok) { endBoot(true); return failed(v); } lay(l, true); active = v; await finishUi(); if (boot !== me) return; endBoot(); renderStatus(); document.dispatchEvent(new CustomEvent('fort-theme-change', { detail: { active } })); };
   const off = () => { es.removeListener(ev.SETTINGS_LOADED, off); if (boot === me) ui.dive?.begin(); };      // 设置和扩展都读完了，剩下的很快：先起飞，门等画面好了再开
   es.on(ev.SETTINGS_LOADED, off); es.on(ev.APP_INITIALIZED, go); es.on(ev.APP_READY, go);
 }
-function endBoot(cut) { const b = boot; boot = null; if (!b) return; b.style.remove(); if (cut && !active) { stopUi(); b.l.media = 'not all'; } }
+function endBoot(cut) { const b = boot; boot = null; if (!b) return; b.style.remove(); if (cut && !active) { stopUi(); lay(b.l, false); } }
+// ── 晚到的开场 ── 有的客户端先把酒馆整个开好、画出来，才装第三方扩展。这时没有加载画面可接，直接换上，原来的界面会一下子跳成浮城。
+// 所以样式下载、界面装起来的这一小会儿，盖一层同底色的幕布，装好就淡开。只在刚打开页面时用一次；一秒半还没好、样式没下载到，都自己撤
+let curtain = null;
+function drape(v) {
+  const e = document.createElement('div'); e.id = 'fort-curtain'; e.setAttribute('aria-hidden', 'true'); e.style.cssText = `position:fixed;inset:0;z-index:2147483600;pointer-events:none;background:${v === 'paper' ? '#dbe8f1' : '#0b0e11'}`; document.body.append(e);
+  curtain = { e, closed: Promise.race([e.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160, easing: 'ease-out' }).finished.catch(() => {}), new Promise(r => setTimeout(r, 400))]) }; setTimeout(lift, 1500);
+}
+function lift() { const c = curtain; curtain = null; if (!c) return; const gone = () => c.e.remove(); c.e.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 280, easing: 'ease-out', fill: 'forwards' }).finished.then(gone, gone); setTimeout(gone, 700); }
+// 等背景画出第一张、标题画面摆好再淡开；背景迟迟不来也不多等
+function raise() { if (curtain) Promise.race([ui.world?.once('plate'), new Promise(r => setTimeout(r, 420))]).then(() => requestAnimationFrame(() => requestAnimationFrame(lift))); }
 // 旧版「潮痕」：只挂它原来的样式表和悬停纸签，浮城的界面程序不启动
 const tide = { on: null, links: {}, tips: null };
 function setTide(v) {
@@ -2691,7 +2795,7 @@ function setTide(v) {
     if (anchor) anchor.before(l); else document.head.append(l);
     tide.links[v] = l;
   }
-  for (const [k, l] of Object.entries(tide.links)) l.disabled = k !== v;
+  for (const [k, l] of Object.entries(tide.links)) lay(l, k === v);
   if (v) document.documentElement.dataset.tideTheme = v; else document.documentElement.removeAttribute('data-tide-theme');
   if (v) tide.tips ??= import('./legacy/tide-tooltip.js').then(m => m.tideTooltips(window, () => !!tide.on && settings.tooltips)).catch(e => console.warn('[浮城主题] 潮痕的悬停纸签没装上', e));
 }
@@ -3091,6 +3195,7 @@ window.fortTheme = Object.freeze({
   document.documentElement.dataset.tideExt = VERSION;   // 早期压缩包里的「潮痕 · 悬停纸签」脚本看到这个就不再接管
   asked = takeWant();
   if (!settings.moved) moving = tideOf(customCssText());
+  { const css = customCssText(), v = able && (css.match(MARK)?.[1] ?? moving ?? asked); if (v && !document.getElementById('preloader')) drape(v); }
   sync();                 // 尽早挂上样式，开机时少闪一下
   startAtTitle();
   watchCustomCss();
