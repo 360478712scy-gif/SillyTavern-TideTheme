@@ -2341,13 +2341,26 @@ function mountBadge(bin, opts) {
 
 return{ICONS,mountBadge};})();
 // ═══ ui/cover.js
-const $ui_cover=(()=>{const { mark, still }=$ui_motion;const { layer }=$shared_fx;// 设置面板和创意工坊铺满整屏：等它张开、盖严了，后面的聊天和标题画面淡出去、冻住；它一关就原样接上。工坊不透明，连背景也一起停画。
+const $ui_cover=(()=>{const { calm, mark, still }=$ui_motion;const { layer }=$shared_fx;// 设置面板和创意工坊铺满整屏：等它张开、盖严了，后面的聊天和标题画面淡出去、冻住；它一关就原样接上。工坊不透明，连背景也一起停画。
 
 
+// ── 手机上开关创意工坊 ── 工坊是从图标裁一个圆张开的，每一帧都要把整页重画一遍，手机画不过来，就会整块漏出后面的标题画面，来回闪。
+// 这里把那段动画换成淡入淡出（只换画面，时间到了照常收尾），底下再垫一整块纯色：纯色不用画，工坊哪一块漏了一拍，看到的也还是同一个底色。
+// 首页那几行字也管一下：网上的清单一回来，工坊会把它们换成新的，入场动画跟着从头放，看着像消失又出现。后来换上的直接显示
+const finger = matchMedia('(pointer: coarse)');
+function soften(host) {
+  const root = host?.shadowRoot, d = root?.querySelector('dialog.mall'); if (!d || !finger.matches || calm()) return; const out = host.id !== 'hemini-shop-host';
+  if (!root.querySelector('#fort-soft')) {
+    const s = document.createElement('style'), floor = getComputedStyle(d).backgroundColor; s.id = 'fort-soft';
+    s.textContent = `dialog.mall{will-change:opacity}dialog.mall::backdrop{background:${floor}!important;will-change:opacity;animation:fort-floor .26s ease-out both}dialog.mall[data-shut]::backdrop{animation:fort-floor-out .22s ease-in both}@keyframes fort-floor{from{opacity:0}}@keyframes fort-floor-out{to{opacity:0}}dialog.mall[data-fort-said] .h-say:not(.new)>*{animation:none!important}`;
+    root.append(s); new MutationObserver(l => { if (l.some(m => m.addedNodes.length && m.target.classList?.contains('h-say'))) d.setAttribute('data-fort-said', ''); }).observe(d, { childList: true, subtree: true });
+  }
+  for (const a of d.getAnimations()) if (a.effect?.getKeyframes?.().some(k => /^circle/.test(k.clipPath || ''))) { a.effect.setKeyframes(out ? [{ opacity: 1 }, { opacity: 0 }] : [{ opacity: 0 }, { opacity: 1 }]); a.effect.updateTiming({ duration: out ? 220 : 260, easing: out ? 'ease-in' : 'ease-out' }); }
+}
 function mountCover(bin, opts, ui) {
   let now = '', timer = 0, deep = 0; const has = id => !!document.getElementById(id);
   function look() {
-    const k = has('hemini-shop-host') ? 'shop' : has('hemini-settings-host') ? 'panel' : ''; if (k === now) return; now = k; clearTimeout(timer); clearTimeout(deep);
+    const k = has('hemini-shop-host') ? 'shop' : has('hemini-settings-host') ? 'panel' : ''; soften(document.querySelector('#hemini-shop-host,#hemini-shop-host-out')); if (k === now) return; now = k; clearTimeout(timer); clearTimeout(deep);
     if (k !== 'shop') ui.world?.rest(false); else deep = setTimeout(() => ui.world?.rest(true), 1200);
     if (!k) { mark('over', false); still('over', false); return; } timer = setTimeout(() => { mark('over'); still('over', true, 260); }, 720);
   }
@@ -2661,7 +2674,7 @@ const { fortTooltips }=$tooltip;const { start:startUi, finish:finishUi, stop:sto
 // TauriTavern 的版面有几处和酒馆不一样，给样式留个记号。这两个量都是它写明的对外标记，酒馆里没有
 if (window.__TAURI_RUNNING__ === true || window.__TAURITAVERN__) document.documentElement.dataset.fortHost = 'tauri';
 
-const VERSION = "4.2.4";
+const VERSION = "4.2.5";
 const THEME_REV = 5;          // 主题文件改过就加一（build.mjs 里维护）
 const NS = 'fort_theme';
 const BASE = new URL('.', new URL('index.js',import.meta.url).href);
