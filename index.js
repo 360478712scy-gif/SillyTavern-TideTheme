@@ -1753,6 +1753,25 @@ function mountLibrary(bin, opts, ui) {
   { let from = null; const all = () => [...list.querySelectorAll('.character_select,.group_select')], at = () => all().findIndex(e => card(e)?.key === shown), step = d => { const l = all(), i = Math.max(0, Math.min(l.length - 1, at() + d)), el = l[i]; if (!el || i === at()) return; show(card(el), false, i); buzz(); el.scrollIntoView({ block: 'nearest', behavior: calm() ? 'instant' : 'smooth' }); };
     bin.on(box, 'pointerdown', e => { from = onPhone() ? [e.clientX, e.clientY] : null; }); bin.on(box, 'pointerup', e => { if (!from) return; const dx = e.clientX - from[0], dy = e.clientY - from[1]; from = null; if (Math.abs(dx) > 34 && Math.abs(dx) > Math.abs(dy)) step(dx < 0 ? 1 : -1); else if (Math.hypot(dx, dy) < 9) all()[at()]?.click(); }); bin.on(box, 'pointercancel', () => { from = null; });
     bin.add(gaze((x, y) => { if (!marked('lib') || !onPhone()) return; if (live()) W.go('point', { x, y }); else h?.point(x, y); })); }
+  // ── 铺满整屏 ── 手机竖着时，上面三成是投影，剩下的地方只够看见一排封面。往下翻就让投影让开、窗升到顶上；翻回最顶上再往下拉一把，投影回来。
+  // 版面一次换到位，再把窗从原处推上去：每一帧只动位移，不重排
+  { const tall = () => onPhone() && !onSide() && marked('lib'), FULL = 'libfull', row = document.getElementById('CharListButtonAndHotSwaps'); let from = null, runs = [], moved = 0;
+    const parts = () => [[ui.menu.frame, '::after'], [ui.menu.frame, '::before'], [ui.menu.frame.querySelector('.fort-bar')], [ui.menu.menu.querySelector('.tools')], [panel]].filter(x => x[0]);
+    function full(v, quick) {
+      if (v === marked(FULL) || v && !tall()) return; for (const a of runs) a.cancel(); runs = []; const away = box.offsetHeight - 4, tuck = v ? row?.offsetHeight || 0 : 0; mark(FULL, v); const back = v ? 0 : row?.offsetHeight || 0; moved = performance.now();
+      if (live()) W.go('show', { on: !v }); if (quick || calm() || !away) return; sound.play(v ? 'on' : 'off'); buzz();
+      const o = { duration: v ? 380 : 340, easing: 'cubic-bezier(.22,1,.36,1)' };
+      for (const [e, pseudo] of parts()) { const d = (v ? away : -away) + (e === panel ? (v ? tuck : -back) : 0); runs.push(e.animate([{ transform: `translateY(${d}px)` }, { transform: 'none' }], { ...o, ...(pseudo && { pseudoElement: pseudo }) })); }
+      if (back) runs.push(row.animate([{ opacity: 0 }, { opacity: 0, offset: .45 }, { opacity: 1 }], o.duration + 120));
+    }
+    const inList = t => list.contains(t);
+    bin.on(list, 'scroll', () => { if (!marked(FULL) && list.scrollTop > 18) full(true); }, { passive: true });
+    for (const host of [panel, ui.menu.frame.querySelector('.fort-bar')]) { if (!host) continue;
+      bin.on(host, 'touchstart', e => { from = tall() && e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY, top: !inList(e.target) || list.scrollTop <= 1 } : null; }, { passive: true });
+      bin.on(host, 'touchmove', e => { if (!from || performance.now() - moved < 420) return; const dx = Math.abs(e.touches[0].clientX - from.x), dy = e.touches[0].clientY - from.y; if (Math.abs(dy) < dx * 1.3) return; if (dy < -26 && !marked(FULL)) { from = null; full(true); } else if (dy > 56 && from.top && marked(FULL) && list.scrollTop <= 1) { from = null; full(false); } }, { passive: true }); }
+    // 离开角色列表、关窗、转成横屏：回到平时的样子，下次打开还是先看见投影
+    bin.observe(new MutationObserver(() => { if (marked(FULL) && !tall()) full(false, true); }), [root, { attributes: true, attributeFilter: ['lib', 'land', 'phone'].map(k => 'data-fort-' + k) }]); bin.add(() => { for (const a of runs) a.cancel(); mark(FULL, false); });
+  }
   // ── 清楚的封面 ── 酒馆给的缩略图只有 96 像素宽，放大就糊。看得见的那几张，悄悄换成按格子大小重画的
   const sharp = new Map(); let busy = 0; const line = [], seen = bin.observe(new IntersectionObserver(l => { for (const e of l) if (e.isIntersecting) { seen.unobserve(e.target); line.push(e.target); } pump(); }, { root: list, rootMargin: '240px' }));
   function pump() { while (busy < 3 && line.length) { const img = line.shift(); if (!img.isConnected) continue; busy++; redraw(img).finally(() => { busy--; pump(); }); } }
@@ -1781,8 +1800,8 @@ function mountLibrary(bin, opts, ui) {
   const cut = r => ({ left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height });
   return { enter: go,
     // 角色库没有整扇窗：开合时只算右边那面墙；投影在的话，它自己碎
-    wall(r) { if (!live() || !marked('lib')) return r; if (onPhone() && !onSide()) { const t = box.offsetHeight - 4; return cut({ ...cut(r), top: r.top + t, height: r.height - t }); } const w = box.offsetWidth; return cut({ ...cut(r), left: r.left + w, width: r.width - w }); },
-    gem() { if (!live() || !entering || !marked('lib')) return []; const s = stage.getBoundingClientRect(), hh = size(s) * .37, ww = hh * .72, x = s.left + s.width / 2, y = s.top + s.height / 2; W.go('show', { on: false, quick: true }); return [cut({ left: x - ww, right: x + ww, top: y - hh, bottom: y + hh, width: ww * 2, height: hh * 2 })]; } };
+    wall(r) { if (!live() || !marked('lib')) return r; if (onPhone() && !onSide()) { const t = marked('libfull') ? 0 : box.offsetHeight - 4; return cut({ ...cut(r), top: r.top + t, height: r.height - t }); } const w = box.offsetWidth; return cut({ ...cut(r), left: r.left + w, width: r.width - w }); },
+    gem() { if (!live() || !entering || !marked('lib') || marked('libfull')) return []; const s = stage.getBoundingClientRect(), hh = size(s) * .37, ww = hh * .72, x = s.left + s.width / 2, y = s.top + s.height / 2; W.go('show', { on: false, quick: true }); return [cut({ left: x - ww, right: x + ww, top: y - hh, bottom: y + hh, width: ww * 2, height: hh * 2 })]; } };
 }
 
 return{mountLibrary};})();
@@ -2441,7 +2460,7 @@ function mountDial(bin, opts, ui) {
 
   // ── 拨 ── 酒馆的设置窗都套在顶栏里面，所以只认落在图标上、或图标之间那一条的手指：在窗里横着划、上下翻，都不算拨转盘
   const onDial = t => pad.contains(t) || items.some(x => x.el.contains(t));
-  const down = e => { if (!onPhone() || e.button || !shown || !onDial(e.target) || document.documentElement.hasAttribute('data-tt-drawer-bar')) return; held = { id: e.pointerId, x: e.clientX, y: e.clientY, at: pos.v, v: 0, last: 0, t: performance.now(), moved: false }; };
+  const down = e => { if (!onPhone() || e.button || !e.isPrimary || !shown || !onDial(e.target) || document.documentElement.hasAttribute('data-tt-drawer-bar')) return; held = { id: e.pointerId, x: e.clientX, y: e.clientY, at: pos.v, v: 0, last: 0, t: performance.now(), moved: false }; };
   const move = e => {
     if (!held || e.pointerId !== held.id) return; const d = onSide() ? e.clientY - held.y : e.clientX - held.x; if (!held.moved) { if (Math.abs(d) < 10) return; held.moved = true; held.zero = d; mark('spin'); clearTimeout(named); try { pad.setPointerCapture(e.pointerId); } catch { /* 手指已经抬了 */ } }
     const now = performance.now(), x = d - held.zero; held.v = held.v * .6 + (x - held.last) / Math.max(1, now - held.t) * .4; held.last = x; held.t = now; pos.jump(held.at - x / 50 * 100); paint();
@@ -2503,14 +2522,15 @@ function mountDeck(bin, opts, ui) {
     if (!start || e.pointerId !== start.id) return; const dx = e.clientX - start.x, dy = e.clientY - start.y; if (!held) { if (Math.abs(dx) < 12 && Math.abs(dy) < 12) return; if (Math.abs(dx) < Math.abs(dy) * 1.8 || String(getSelection() || '')) { start = null; return; } held = { base: turn.v, zero: dx, last: dx, v: 0, t: performance.now() }; begin(); }
     const n = performance.now(); held.v = held.v * .6 + (dx - held.last) / Math.max(1, n - held.t) * .4; held.last = dx; held.t = n; let v = held.base - (dx - held.zero) / innerWidth * 118; if (Math.abs(v) > 100) v = Math.sign(v) * (100 + (Math.abs(v) - 100) * .18); turn.jump(v); paint();
   };
-  // 松手翻不翻：慢慢拖，要拖过三成屏宽（横屏最多 140 像素）；快快一甩，过了 48 像素就行。拖到一半往回收，或者被系统打断，就回原位
-  const up = e => { if (!start || e.pointerId !== start.id) return; const h = held; held = start = null; if (!h) return; block = performance.now() + 350; const fast = performance.now() - h.t > 90 ? 0 : h.v, way = -Math.sign(h.last), along = -fast * way, far = Math.abs(h.last), go = e.type !== 'pointercancel' && far >= 48 && along > -.3 && (far > Math.min(innerWidth * .3, 140) || along > .3); to(at + (go ? way : 0), clamp(-fast / innerWidth * 118000, -900, 900)); };
+  const reach = () => Math.min(80, Math.max(56, innerWidth * .16));
+  // 松手翻不翻：慢慢拖，要拖过三成屏宽（横屏最多 140 像素）；快快一甩，要够快，也要划过和换候选一样远（竖屏 62、横屏 80 像素左右）。拖到一半往回收，或者被系统打断，就回原位
+  const up = e => { if (!start || e.pointerId !== start.id) return; const h = held; held = start = null; if (!h) return; block = performance.now() + 350; const fast = performance.now() - h.t > 90 ? 0 : h.v, way = -Math.sign(h.last), along = -fast * way, far = Math.abs(h.last), go = e.type !== 'pointercancel' && far >= reach() && along > -.3 && (far > Math.min(innerWidth * .3, 140) || along > .6); to(at + (go ? way : 0), clamp(-fast / innerWidth * 118000, -900, 900)); };
   bin.on(window, 'pointerdown', e => { if (e.target.closest?.('#chat,#fort-log,#fort-now,.fort-edge,#fort-notch')) down(e); }, { passive: true, capture: true });
   bin.on(window, 'pointermove', move, { passive: true }); for (const t of ['pointerup', 'pointercancel']) bin.on(window, t, up, { passive: true });
   bin.on(document, 'click', e => { if (performance.now() < block) { block = 0; e.preventDefault(); e.stopImmediatePropagation(); } }, true);
   // 酒馆自己也听左右划，而且不管划在哪儿都会换候选回复：划在旧楼层上，会白白多生成一条。翻面的这一下，和划在旧楼层上的，都不让它听见。
   // 它只要横着动过 20 像素就算数，翻页时手指带一点斜也会中；划到最后一条候选还会当场重写，白花一次费用。所以要划得够远、够平，正在横着看代码块和表格、正在选字的也不算
-  const slip = e => { const d = e.detail || {}, x = Math.abs(d.xEnd - d.xStart), y = Math.abs(d.yEnd - d.yStart); return x < Math.min(80, Math.max(56, innerWidth * .16)) || x < y * 2 || sideways(e.target) || !!String(getSelection() || ''); };
+  const slip = e => { const d = e.detail || {}, x = Math.abs(d.xEnd - d.xStart), y = Math.abs(d.yEnd - d.yStart); return x < reach() || x < y * 2 || sideways(e.target) || !!String(getSelection() || ''); };
   for (const t of ['swiped-left', 'swiped-right']) bin.on(document, t, e => { if (onPhone() && (performance.now() < block + 200 || at || !e.target.closest?.('.last_mes') || slip(e))) e.stopImmediatePropagation(); }, true);
   // 离开聊天、开了菜单，就转回正面
   bin.observe(new MutationObserver(() => { if (at && (!marked('chat') || marked('start') || !onPhone())) { at = 0; turn.jump(0); sleep(tick); end(); } }), [document.documentElement, { attributes: true, attributeFilter: ['chat', 'start', 'phone'].map(k => 'data-fort-' + k) }]);
@@ -2550,13 +2570,13 @@ function mountHand(bin, opts, ui) {
   } }
 
   // ── 滑块 ── 安卓上手指一碰到滑块，浏览器立刻把数值改到手指那儿，哪怕只是想往下翻页。温度、上下文长度就这么被悄悄改掉。
-  // 从滑块头上起手、横着拖，才算在调；别的都当没碰过：数值放回去，酒馆也听不见。角色卡自己画的界面不管
-  { let s = null; const at = t => { const r = t.getBoundingClientRect(), a = +t.min || 0, b = t.max === '' ? 100 : +t.max; return { r, x: r.left + r.width * Math.max(0, Math.min(1, (t.value - a) / ((b - a) || 1))) }; };
-    bin.on(window, 'touchstart', e => { const l = e.composedPath(), t = l[0]; s = null; if (e.touches.length > 1 || t.tagName !== 'INPUT' || t.type !== 'range' || l.some(n => n.classList?.contains('mes_text'))) return; const { r, x } = at(t), p = e.touches[0]; if (r.height > r.width) return; s = { t, v: t.value, x: p.clientX, y: p.clientY, near: Math.abs(p.clientX - x) < 34, go: false, off: false, till: 0 }; }, { capture: true, passive: true });
-    bin.on(window, 'touchmove', e => { if (!s || s.go || s.off) return; const p = e.touches[0], dx = Math.abs(p.clientX - s.x), dy = Math.abs(p.clientY - s.y); if (dx < 6 && dy < 6) return; if (s.near && dx > dy) s.go = true; else s.off = true; }, { capture: true, passive: true });
-    for (const t of ['touchend', 'touchcancel']) bin.on(window, t, () => { if (!s) return; if (s.go) s = null; else s.till = performance.now() + 700; }, { capture: true, passive: true });      // 抬手以后浏览器还会补一次鼠标点击，再挡一小会儿
+  // 从滑块头上起手、横着拖，才算在调；别的都当没碰过：数值放回去，酒馆也听不见。这中间要是换了预设，就以新的数值为准。角色卡自己画的界面、不会上下滚的浮窗不管：那里没有翻页，也就没有误触
+  { let s = null; const at = t => { const r = t.getBoundingClientRect(), rtl = getComputedStyle(t).direction === 'rtl', a = +t.min || 0, b = t.max === '' ? 100 : +t.max; return { r, x: r.left + r.width * Math.max(0, Math.min(1, (t.value - a) / ((b - a) || 1))) * (rtl ? -1 : 1) + (rtl ? r.width : 0) }; }, rolls = l => l.some(n => n.nodeType === 1 && n.scrollHeight > n.clientHeight + 2 && /auto|scroll/.test(getComputedStyle(n).overflowY));
+    bin.on(window, 'touchstart', e => { const l = e.composedPath(), t = l[0]; s = null; if (e.touches.length > 1 || t.tagName !== 'INPUT' || t.type !== 'range' || l.some(n => n.classList?.contains('mes_text')) || !rolls(l)) return; const { r, x } = at(t), p = e.touches[0]; if (r.height > r.width) return; s = { t, v: t.value, x: p.clientX, y: p.clientY, near: Math.abs(p.clientX - x) < 34, go: false, off: false, till: 0 }; }, { capture: true, passive: true });
+    bin.on(window, 'touchmove', e => { if (!s || s.go) return; s.v = s.t.value; if (s.off) return; const p = e.touches[0], dx = Math.abs(p.clientX - s.x), dy = Math.abs(p.clientY - s.y); if (dx < 6 && dy < 6) return; if (s.near && dx > dy) s.go = true; else if (!s.near || dy > 14) s.off = true; }, { capture: true, passive: true });
+    for (const t of ['touchend', 'touchcancel']) bin.on(window, t, () => { if (!s) return; if (s.go) s = null; else { s.v = s.t.value; s.till = performance.now() + 700; } }, { capture: true, passive: true });      // 抬手以后浏览器还会补一次鼠标点击，再挡一小会儿
     bin.on(window, 'pointerdown', e => { if (e.pointerType === 'mouse') s = null; }, { capture: true, passive: true });
-    for (const t of ['input', 'change']) bin.on(window, t, e => { if (!s || s.go || e.composedPath()[0] !== s.t || !e.isTrusted || s.till && performance.now() > s.till) return; e.stopImmediatePropagation(); if (s.t.value !== s.v) s.t.value = s.v; }, true);
+    for (const t of ['input', 'change']) bin.on(window, t, e => { if (!s || s.go || e.composedPath()[0] !== s.t || !e.isTrusted || s.till && performance.now() > s.till) return; e.stopImmediatePropagation(); if (t === 'input' && s.t.value !== s.v) s.t.value = s.v; }, true);
   }
 
   // ── 正在写就不熄屏 ── 以酒馆自己的“正在生成”记号为准，最多撑一刻钟；切走时系统会收回去，切回来再要一次
@@ -2688,7 +2708,7 @@ const { fortTooltips }=$tooltip;const { start:startUi, finish:finishUi, stop:sto
 // TauriTavern 的版面有几处和酒馆不一样，给样式留个记号。这两个量都是它写明的对外标记，酒馆里没有
 if (window.__TAURI_RUNNING__ === true || window.__TAURITAVERN__) document.documentElement.dataset.fortHost = 'tauri';
 
-const VERSION = "4.2.7";
+const VERSION = "4.2.8";
 const THEME_REV = 5;          // 主题文件改过就加一（build.mjs 里维护）
 const NS = 'fort_theme';
 const BASE = new URL('.', new URL('index.js',import.meta.url).href);
